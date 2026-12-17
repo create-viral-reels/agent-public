@@ -1,0 +1,87 @@
+{
+  "id": "paper-steps",
+  "number": 6,
+  "name": "Paper Steps",
+  "look": "paper step-by-step",
+  "tagline": "Warm cream paper, a numbered step header, heavy black headlines with one terracotta word, and a dark app window telling tiny UI stories.",
+  "bestFor": "tutorials, setup guides, how-to series, tool walkthroughs, 'step 1 of 5' content",
+  "family": "warm-light",
+  "palette": {
+    "paper": "#EAE0D0",
+    "terracotta": "#D8573C",
+    "ink": "#161412",
+    "window": "#1F1E1D",
+    "good": "#3CC47C",
+    "white": "#FFFFFF"
+  },
+  "fonts": {
+    "display": "Inter 800",
+    "body": "Inter",
+    "mono": "JetBrains Mono"
+  },
+  "transition": {
+    "type": "dip",
+    "dur": 0.4
+  },
+  "layers": {
+    "grain": 0.05,
+    "vignette": 0.18,
+    "vignetteColor": "120,90,50",
+    "paper": 0.35
+  },
+  "captions": {
+    "mode": "chunk",
+    "max": 3,
+    "anim": "pop",
+    "y": 1420,
+    "punct": "minimal"
+  },
+  "motion": {
+    "ease": "swift",
+    "enter": "rise",
+    "text": "rise",
+    "beatsPerSecond": 1.1
+  },
+  "audio": {
+    "music": {
+      "mood": "lofi",
+      "gainDb": -20
+    },
+    "voice": "friendly teacher, clear, mid-pace",
+    "sfx": [
+      "click",
+      "type",
+      "success",
+      "pop",
+      "tick"
+    ]
+  },
+  "aliases": [
+    "tutorial",
+    "steps",
+    "how-to",
+    "walkthrough"
+  ],
+  "pick": {
+    "topics": [
+      "teach",
+      "tech"
+    ],
+    "feel": [
+      "clean",
+      "handmade"
+    ],
+    "host": "none",
+    "india": false,
+    "hi": "ट्यूटोरियल और स्टेप-बाय-स्टेप गाइड"
+  },
+  "hiName": "पेपर स्टेप्स",
+  "match": [
+    "step by step",
+    "steps",
+    "tutorial",
+    "how to",
+    "setup guide",
+    "स्टेप बाय स्टेप"
+  ]
+}

@@ -1,0 +1,89 @@
+{
+  "id": "acid-beat",
+  "number": 39,
+  "name": "Acid Beat",
+  "look": "acid lime + sound-driven",
+  "tagline": "Everything cuts to the beat: acid lime, hot pink and black, glass dashboards with numbers that rush up, a spinning vinyl record, huge condensed 'TURN IT UP' lettering, waveforms, bouncing blocks and RGB glitch cuts.",
+  "bestFor": "music, events and launches, product drops, hype reels, sound-design and editing showcases, creator promos, gym and energy, sales and offers with a countdown, anything that should feel loud and fast",
+  "family": "bold",
+  "palette": {
+    "lime": "#D4FF3A",
+    "pink": "#FF2E88",
+    "black": "#0B0B0B",
+    "white": "#FFFFFF",
+    "lilac": "#CBB8FF",
+    "peach": "#FFD7C2"
+  },
+  "fonts": {
+    "shout": "Anton",
+    "ui": "Inter 800"
+  },
+  "transition": {
+    "type": "glitch",
+    "dur": 0.35
+  },
+  "layers": {
+    "grain": 0.03
+  },
+  "captions": {
+    "mode": "chunk",
+    "max": 3,
+    "anim": "pop",
+    "y": 1420,
+    "punct": "minimal"
+  },
+  "motion": {
+    "ease": "snap",
+    "enter": "slam-in",
+    "text": "pop",
+    "beatsPerSecond": 2
+  },
+  "audio": {
+    "music": {
+      "mood": "upbeat",
+      "gainDb": -15
+    },
+    "voice": "confident, punchy hype voice; short lines, on the beat",
+    "sfx": [
+      "glitch",
+      "impact",
+      "whoosh",
+      "riser",
+      "swipe"
+    ]
+  },
+  "pick": {
+    "topics": [
+      "business",
+      "lifestyle",
+      "tech",
+      "motivation"
+    ],
+    "feel": [
+      "bold"
+    ],
+    "host": "none",
+    "india": false,
+    "hi": "म्यूज़िक, इवेंट, लॉन्च और हाइप रील: बीट पर कटती, नियॉन लाइम स्टाइल"
+  },
+  "aliases": [
+    "acid",
+    "beat",
+    "hype",
+    "music",
+    "lime",
+    "glitch",
+    "loud",
+    "sound"
+  ],
+  "hiName": "एसिड बीट",
+  "match": [
+    "acid",
+    "beat sync",
+    "music sync",
+    "hype",
+    "loud",
+    "lime pink",
+    "बीट"
+  ]
+}

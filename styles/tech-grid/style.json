@@ -1,0 +1,85 @@
+{
+  "id": "tech-grid",
+  "number": 26,
+  "name": "Tech Grid",
+  "look": "neon cyberspace",
+  "tagline": "Deep-blue cyberspace: a neon grid floor scrolling to a glowing horizon, glassy neon cards, red CANCELLED stamps and an orbit diagram where everything plugs into one core.",
+  "bestFor": "SaaS and AI tools, automation, 'replace your stack', integrations, dev tools, system diagrams, tech explainers",
+  "family": "tech",
+  "palette": {
+    "deep": "#030722",
+    "blue": "#0B2A8A",
+    "cyan": "#5CE1FF",
+    "electric": "#1E6BFF",
+    "red": "#FF3D6E",
+    "white": "#EAF6FF"
+  },
+  "fonts": {
+    "display": "Inter 800",
+    "accent": "Space Grotesk 700",
+    "mono": "JetBrains Mono"
+  },
+  "transition": {
+    "type": "zoom-in",
+    "dur": 0.5
+  },
+  "layers": {
+    "grain": 0.04,
+    "vignette": 0.35
+  },
+  "captions": {
+    "mode": "chunk",
+    "max": 3,
+    "anim": "pop",
+    "y": 1420,
+    "punct": "minimal"
+  },
+  "motion": {
+    "ease": "swift",
+    "enter": "rise",
+    "text": "blur",
+    "beatsPerSecond": 1.4
+  },
+  "audio": {
+    "music": {
+      "mood": "synthwave",
+      "gainDb": -21
+    },
+    "voice": "calm, precise tech explainer",
+    "sfx": [
+      "glitch",
+      "click",
+      "stamp",
+      "whoosh",
+      "riser",
+      "success"
+    ]
+  },
+  "aliases": [
+    "tech",
+    "cyber",
+    "grid",
+    "neon-blue",
+    "system",
+    "saas-dark"
+  ],
+  "pick": {
+    "topics": [
+      "tech"
+    ],
+    "feel": [
+      "bold",
+      "retro"
+    ],
+    "host": "none",
+    "india": false,
+    "hi": "टेक, AI और ऑटोमेशन"
+  },
+  "hiName": "टेक ग्रिड",
+  "match": [
+    "tech grid",
+    "cyber",
+    "neon grid",
+    "cyberspace"
+  ]
+}

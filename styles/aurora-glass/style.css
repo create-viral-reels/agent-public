@@ -1,0 +1,39 @@
+/* Aurora Glass: slow aurora light behind frosted glass. Calm, premium, no hard edges. */
+:root {
+  --bg: #0B1026; --ink: #FFFFFF; --ink2: rgba(255, 255, 255, .78); --muted: rgba(255, 255, 255, .58); --future: rgba(255, 255, 255, .28);
+  --accent: #2DE2C6; --accent2: #8B5CF6; --accent-ink: #0B1026; --good: #2DE2C6; --bad: #FF7AB6;
+  --card: rgba(255, 255, 255, .12); --card-ink: #fff; --card-line: rgba(255, 255, 255, .28);
+  --radius: 44px; --tight: -0.04em; --h-l: 104px; --h-m: 80px;
+  --em-font: 'Instrument Serif', serif; --em-style: italic; --em-weight: 400; --em-color: #FFFFFF;
+  --cap-font: 'Inter', sans-serif; --cap-weight: 700; --cap-size: 56px; --cap-ink: #FFFFFF; --cap-now: #2DE2C6;
+}
+.b-bg { background: #0B1026; }
+.b-title { font-weight: 700; text-shadow: 0 2px 28px rgba(5, 8, 30, .5); }   /* keeps white titles readable over the brightest aurora */
+.b-text em { letter-spacing: -0.015em; opacity: .92; }
+.b-cap { text-shadow: 0 4px 24px rgba(5, 8, 30, .6); }
+.ag-glass { position: relative; border-radius: 48px; padding: 44px 48px; color: #fff; font-family: 'Inter';
+  background: linear-gradient(160deg, rgba(255, 255, 255, .22), rgba(255, 255, 255, .07)); border: 1.5px solid rgba(255, 255, 255, .32);
+  -webkit-backdrop-filter: blur(38px) saturate(1.6); backdrop-filter: blur(38px) saturate(1.6);
+  box-shadow: inset 0 1.5px 0 rgba(255, 255, 255, .55), inset 0 -20px 40px rgba(255, 255, 255, .04), 0 40px 80px -40px rgba(3, 5, 20, .7); }
+.ag-label { font-family: 'Inter'; font-weight: 600; font-size: 28px; letter-spacing: .02em; color: rgba(255, 255, 255, .7); }
+.ag-big { font-family: 'Inter'; font-weight: 600; font-size: 150px; line-height: 1; letter-spacing: -0.055em; font-variant-numeric: tabular-nums; color: #fff; }
+.ag-big small { font-size: .32em; font-weight: 600; letter-spacing: -0.01em; margin-left: 12px; color: rgba(255, 255, 255, .65); }
+.ag-delta { display: inline-flex; align-items: center; gap: 8px; margin-top: 12px; padding: 10px 18px; border-radius: 999px; background: rgba(6, 46, 52, .55); color: #8FF7E6; font-weight: 700; font-size: 26px; }
+.ag-rows { display: flex; flex-direction: column; gap: 6px; margin-top: 30px; }
+.ag-row { display: flex; align-items: center; gap: 22px; padding: 18px 0; border-top: 1px solid rgba(255, 255, 255, .14); font-size: 34px; font-weight: 600; }
+.ag-row > i { width: 64px; height: 64px; border-radius: 20px; display: grid; place-items: center; background: rgba(255, 255, 255, .14); }
+.ag-row > span { flex: 1; }
+.ag-sw { position: relative; width: 104px; height: 60px; border-radius: 30px; background: rgba(255, 255, 255, .22); transition: none; }
+.ag-sw::after { content: ''; position: absolute; left: 6px; top: 6px; width: 48px; height: 48px; border-radius: 50%; background: #fff; box-shadow: 0 4px 10px rgba(0, 0, 0, .25); transform: translateX(calc(var(--on, 0) * 44px)); }
+.ag-row[data-st="on"] .ag-sw { background: #2DE2C6; } .ag-row[data-st="on"] .ag-sw::after { transform: translateX(44px); }
+.ag-ring { overflow: visible; } .ag-ring circle { fill: none; stroke-linecap: round; }
+.ag-ring .tr { stroke: rgba(255, 255, 255, .14); }
+.ag-ring .pr { stroke: url(#agGrad); stroke-dasharray: 1 1; stroke-dashoffset: calc(1 - var(--draw, 1) * var(--p, 1)); opacity: clamp(0, calc(var(--draw, 1) * 40), 1); filter: drop-shadow(0 0 18px rgba(45, 226, 198, .6)); }
+.ag-ringbox { position: relative; display: grid; place-items: center; }
+.ag-ringbox > div { position: absolute; text-align: center; }
+.ag-note { display: flex; align-items: center; gap: 22px; width: 840px; padding: 26px 30px; border-radius: 36px; color: #fff; font-family: 'Inter';
+  background: rgba(12, 18, 48, .45); border: 1.5px solid rgba(255, 255, 255, .3); -webkit-backdrop-filter: blur(30px) saturate(1.5); backdrop-filter: blur(30px) saturate(1.5); box-shadow: 0 30px 60px -30px rgba(3, 5, 20, .6); }
+.ag-note > i { flex: none; width: 76px; height: 76px; border-radius: 22px; display: grid; place-items: center; background: linear-gradient(150deg, #2DE2C6, #5AB8FF); color: #0B1026; }
+.ag-note b { display: block; font-size: 32px; font-weight: 700; } .ag-note span { font-size: 28px; color: rgba(255, 255, 255, .75); }
+.ag-note small { margin-left: auto; align-self: flex-start; font-size: 26px; color: rgba(255, 255, 255, .7); }
+body.variant-dawn { --ink: #141428; }

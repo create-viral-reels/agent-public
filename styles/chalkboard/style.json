@@ -1,0 +1,86 @@
+{
+  "id": "chalkboard",
+  "number": 28,
+  "name": "Chalkboard",
+  "look": "classroom chalk",
+  "tagline": "A classroom slate: dusty chalk lettering and diagrams draw themselves in white, yellow, pink and blue, equations build term by term, chalk dust drifts, and an eraser swipe clears the board for the next idea.",
+  "bestFor": "maths and money maths, science, study tips, 'the formula for...', teaching, history, back-to-basics explainers",
+  "family": "hand-made",
+  "palette": {
+    "slate": "#1F2B24",
+    "chalk": "#F3F1E7",
+    "yellow": "#F7E07A",
+    "pink": "#F59AB5",
+    "blue": "#8FCBF2",
+    "wood": "#7A5233"
+  },
+  "fonts": {
+    "chalk": "Kalam / Patrick Hand (install) / Nunito 800 + chalk filter"
+  },
+  "transition": {
+    "type": "erase",
+    "dur": 0.7
+  },
+  "layers": {
+    "grain": 0.06,
+    "vignette": 0.45
+  },
+  "captions": {
+    "mode": "chunk",
+    "max": 3,
+    "anim": "fade",
+    "y": 1420,
+    "punct": "minimal"
+  },
+  "motion": {
+    "ease": "in-out-sine",
+    "enter": "draw",
+    "text": "fade",
+    "beatsPerSecond": 1
+  },
+  "audio": {
+    "music": {
+      "mood": "lofi",
+      "gainDb": -22
+    },
+    "voice": "kind, clear teacher; a smile in the voice",
+    "sfx": [
+      "chalk",
+      "tick",
+      "ding",
+      "swoosh",
+      "pop"
+    ]
+  },
+  "fontsOptional": [
+    "Kalam",
+    "Patrick Hand"
+  ],
+  "aliases": [
+    "chalk",
+    "blackboard",
+    "classroom",
+    "school",
+    "maths"
+  ],
+  "pick": {
+    "topics": [
+      "teach",
+      "money"
+    ],
+    "feel": [
+      "handmade"
+    ],
+    "host": "none",
+    "india": true,
+    "hi": "पढ़ाई, गणित, साइंस और पैसे का हिसाब"
+  },
+  "hiName": "चॉकबोर्ड",
+  "match": [
+    "chalk",
+    "blackboard",
+    "classroom",
+    "teacher",
+    "ब्लैकबोर्ड"
+  ]
+}

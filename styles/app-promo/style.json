@@ -1,0 +1,82 @@
+{
+  "id": "app-promo",
+  "number": 11,
+  "name": "App Promo",
+  "look": "app launch promo",
+  "tagline": "Ice-blue glassy app UI: capsules that expand, cards that tilt in 3D, calendars that fill, an extruded 3D word and springy micro-interactions.",
+  "bestFor": "app and SaaS feature promos, habit and fitness apps, dashboards, launches, App Store style previews",
+  "family": "product",
+  "palette": {
+    "ice": "#E8F1FA",
+    "blue": "#3B82F6",
+    "sky": "#9DD0F7",
+    "navy": "#0F1E36",
+    "good": "#22C55E",
+    "bad": "#EF4444",
+    "blush": "#F6C9D0"
+  },
+  "fonts": {
+    "display": "Inter 700",
+    "body": "Inter",
+    "mono": "JetBrains Mono"
+  },
+  "transition": {
+    "type": "zoom-in",
+    "dur": 0.45
+  },
+  "transitionEase": "in-out-cubic",
+  "layers": {
+    "grain": 0.02
+  },
+  "captions": {
+    "mode": "off"
+  },
+  "motion": {
+    "ease": "pop",
+    "enter": "tilt",
+    "text": "pop",
+    "beatsPerSecond": 1.6
+  },
+  "audio": {
+    "music": {
+      "mood": "bright-tech",
+      "gainDb": -18
+    },
+    "voice": "energetic, friendly, product-launch tone",
+    "sfx": [
+      "bubble",
+      "pop",
+      "tick",
+      "success",
+      "swipe",
+      "click"
+    ]
+  },
+  "aliases": [
+    "app",
+    "saas",
+    "product",
+    "ui-promo",
+    "clean-app"
+  ],
+  "pick": {
+    "topics": [
+      "tech",
+      "business"
+    ],
+    "feel": [
+      "clean"
+    ],
+    "host": "none",
+    "india": false,
+    "hi": "ऐप और SaaS फ़ीचर का प्रमोशन"
+  },
+  "hiName": "ऐप प्रोमो",
+  "match": [
+    "app promo",
+    "app launch",
+    "app store",
+    "saas promo",
+    "ऐप"
+  ]
+}

@@ -1,0 +1,90 @@
+{
+  "id": "comic-pop",
+  "number": 29,
+  "name": "Comic Pop",
+  "look": "pop-art comic",
+  "tagline": "Pop-art comic pages: bold black panel borders, Ben-Day halftone dots, speech bubbles, starburst sound effects that smash in, yellow caption boxes, speed lines and an original hero reacting in every panel.",
+  "bestFor": "funny stories and skits, problem/solution hooks, relatable pain points, before/after, kids and education, gaming, memes made premium",
+  "family": "bold",
+  "palette": {
+    "paper": "#FFF6DF",
+    "ink": "#111111",
+    "yellow": "#FFD43B",
+    "red": "#FF3B30",
+    "blue": "#2E7CF6",
+    "magenta": "#FF3EA5",
+    "cyan": "#2EC4F1"
+  },
+  "fonts": {
+    "shout": "Bangers (install) / Anton italic",
+    "dialogue": "Nunito 900 caps"
+  },
+  "transition": {
+    "type": "push-left",
+    "dur": 0.45
+  },
+  "layers": {
+    "grain": 0.03
+  },
+  "captions": {
+    "mode": "chunk",
+    "max": 3,
+    "anim": "pop",
+    "y": 1420,
+    "punct": "keep",
+    "upper": true
+  },
+  "motion": {
+    "ease": "pop",
+    "enter": "smash",
+    "text": "pop",
+    "beatsPerSecond": 1.5
+  },
+  "audio": {
+    "music": {
+      "mood": "playful",
+      "gainDb": -20
+    },
+    "voice": "expressive storyteller with comic timing",
+    "sfx": [
+      "impact",
+      "pop",
+      "whoosh",
+      "jump",
+      "stamp",
+      "sparkle"
+    ]
+  },
+  "fontsOptional": [
+    "Bangers"
+  ],
+  "aliases": [
+    "comic",
+    "pop-art",
+    "cartoon",
+    "halftone",
+    "panels"
+  ],
+  "pick": {
+    "topics": [
+      "story",
+      "motivation",
+      "teach"
+    ],
+    "feel": [
+      "cartoon",
+      "bold"
+    ],
+    "host": "character",
+    "india": false,
+    "hi": "मज़ेदार कहानियाँ, स्किट और मीम"
+  },
+  "hiName": "कॉमिक पॉप",
+  "match": [
+    "comic",
+    "pop art",
+    "comic book",
+    "speech bubbles",
+    "कॉमिक"
+  ]
+}

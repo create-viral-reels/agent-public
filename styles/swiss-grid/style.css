@@ -1,0 +1,27 @@
+/* Swiss Grid: paper white, ink black, one red, a visible 12-column grid, giant numerals, flush-left type. */
+:root {
+  --bg: #F4F3EF; --ink: #111111; --ink2: #2A2A2A; --muted: #9A9893; --future: #CFCDC7;
+  --accent: #E30613; --accent-ink: #FFFFFF; --accent-soft: rgba(227, 6, 19, .1);
+  --card: #FFFFFF; --card-ink: #111; --card-line: rgba(0, 0, 0, .1);
+  --em-font: 'Inter', sans-serif; --em-style: normal; --em-weight: 800; --em-color: #E30613;
+  --tight: -0.055em; --h-xl: 210px; --h-l: 150px; --h-m: 110px; --h-s: 74px;
+  --radius: 0px; --shadow: none;
+  --cap-font: 'Inter', sans-serif; --cap-weight: 700; --cap-size: 50px; --cap-ink: #111; --cap-now: #E30613;
+}
+.b-bg { background: #F4F3EF; }
+.b-title { font-weight: 800; line-height: .9; text-align: left; }
+.b-cap { text-shadow: none; justify-content: flex-start; }
+.b-capwrap { justify-content: flex-start; left: 90px; }
+.sg-grid { position: absolute; inset: 0; }
+.sg-grid line { stroke: rgba(17, 17, 17, .13); stroke-width: 2; }
+.sg-note strong, .sg-item em { font-style: normal; color: #E30613; }
+.sg-num { font-family: 'Inter'; font-weight: 800; font-size: 520px; letter-spacing: -0.07em; line-height: .78; color: #111; }
+.sg-red { background: #E30613; }
+.sg-rule { height: 22px; background: #111; transform-origin: 0 50%; }
+.sg-note { font-family: 'JetBrains Mono', monospace; font-size: 25px; line-height: 1.5; letter-spacing: .04em; color: #111; text-transform: uppercase; }
+.sg-note b { color: #E30613; font-weight: 700; }
+.sg-aa { font-family: 'Inter'; font-weight: 800; font-size: 620px; letter-spacing: -0.08em; line-height: .8; color: #111; }
+.sg-aa span { color: #E30613; }
+.sg-circle { border-radius: 50%; background: #111; }
+.sg-item { display: flex; align-items: baseline; gap: 40px; font-family: 'Inter'; font-weight: 800; font-size: 84px; letter-spacing: -0.05em; color: #111; }
+.sg-item small { font-family: 'JetBrains Mono'; font-weight: 700; font-size: 30px; letter-spacing: .05em; color: #E30613; }

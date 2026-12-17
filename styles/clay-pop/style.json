@@ -1,0 +1,92 @@
+{
+  "id": "clay-pop",
+  "number": 45,
+  "name": "Clay Pop",
+  "look": "Claymation 3D on pastel",
+  "tagline": "Soft plasticine 3D objects with fingerprints and squash-and-stretch, animated on twos like real stop-motion: coins drop and bounce, a piggy bank wobbles, a kulhad of chai steams, a little clay buddy waves, bars grow like dough, all on a pastel backdrop with chunky clay titles.",
+  "bestFor": "money and saving tips, personal finance for beginners, food and recipes, kids and parenting, health habits, productivity tips, simple explainers of any concept, product features made friendly, festive greetings, cute brand stories, 'did you know' facts",
+  "family": "playful",
+  "palette": {
+    "peach": "#FFB59A",
+    "coral": "#FF7B6B",
+    "butter": "#FFD966",
+    "mint": "#8FE3C0",
+    "sky": "#8CC8FF",
+    "lilac": "#C3A6FF",
+    "cream": "#FFF3E0",
+    "ink": "#2B2340"
+  },
+  "fonts": {
+    "titles": "Nunito 900 (chunky clay letters)",
+    "body": "Nunito 800"
+  },
+  "transition": {
+    "type": "slide-up",
+    "dur": 0.45
+  },
+  "layers": {
+    "grain": 0.03,
+    "vignette": 0.12
+  },
+  "captions": {
+    "mode": "chunk",
+    "max": 3,
+    "anim": "pop",
+    "y": 1420,
+    "punct": "minimal"
+  },
+  "motion": {
+    "ease": "out-back",
+    "enter": "clay-pop",
+    "text": "pop",
+    "beatsPerSecond": 1.2
+  },
+  "audio": {
+    "music": {
+      "mood": "playful",
+      "gainDb": -19
+    },
+    "voice": "warm, smiling, a little playful (x1.05)",
+    "sfx": [
+      "pop",
+      "bubble",
+      "coin",
+      "jump",
+      "thump",
+      "success"
+    ]
+  },
+  "pick": {
+    "topics": [
+      "money",
+      "lifestyle",
+      "teach",
+      "festive",
+      "business"
+    ],
+    "feel": [
+      "cartoon",
+      "handmade"
+    ],
+    "host": "character",
+    "india": true,
+    "hi": "क्लेमेशन 3D: सिक्के, गुल्लक, कुल्हड़ चाय और प्यारा सा किरदार, पेस्टल रंगों में"
+  },
+  "aliases": [
+    "clay",
+    "claymation",
+    "plasticine",
+    "stop-motion",
+    "clay-3d",
+    "cute-3d"
+  ],
+  "hiName": "क्ले पॉप",
+  "match": [
+    "clay",
+    "claymation",
+    "mitti",
+    "stop motion clay",
+    "cute 3d",
+    "क्ले"
+  ]
+}

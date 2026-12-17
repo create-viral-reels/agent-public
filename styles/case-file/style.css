@@ -1,0 +1,28 @@
+/* Case File: walnut desk under a lamp, manila folder, typed paper, halftone portraits, red stamps and string. */
+:root {
+  --bg: #2A1E17; --ink: #F4EEE1; --muted: #B9A994; --accent: #C8302A; --accent-ink: #fff;
+  --font-display: 'Anton', sans-serif; --font-body: 'Special Elite', 'IBM Plex Mono', monospace; --font-mono: 'Special Elite', 'IBM Plex Mono', monospace;
+  --em-font: inherit; --em-style: normal; --em-weight: 700; --em-color: #C8302A; --tight: 0;
+  --cap-font: 'Special Elite', 'IBM Plex Mono', monospace; --cap-weight: 700; --cap-size: 44px; --cap-ink: #F4EEE1; --cap-now: #FF6B5E;
+}
+.b-bg { background: radial-gradient(60% 40% at 50% 30%, rgba(255, 200, 130, .28), transparent 70%), repeating-linear-gradient(92deg, rgba(0, 0, 0, .12) 0 3px, transparent 3px 19px), repeating-linear-gradient(88deg, rgba(255, 220, 180, .04) 0 2px, transparent 2px 41px), linear-gradient(180deg, #3A291F, #2A1E17 60%, #1C130E); }
+.b-title { font-family: 'Anton', sans-serif; font-weight: 400; letter-spacing: .01em; text-transform: uppercase; color: #F4EEE1; }
+.b-cap { text-shadow: 0 3px 12px rgba(0, 0, 0, .7); letter-spacing: .04em; }
+.cf-folder { position: relative; width: 900px; padding: 70px 56px 56px; background: linear-gradient(180deg, #EFD9A8, #E3C78F); border-radius: 10px 10px 14px 14px; box-shadow: 0 50px 80px -30px rgba(0, 0, 0, .8), inset 0 2px 0 rgba(255, 255, 255, .4); color: #1E1A16; font-family: var(--font-mono); }
+.cf-folder::before { content: ''; position: absolute; left: 40px; top: -46px; width: 300px; height: 60px; border-radius: 12px 12px 0 0; background: #EFD9A8; }
+.cf-folder h3 { display: flex; justify-content: space-between; align-items: baseline; font-family: 'Anton'; font-weight: 400; font-size: 84px; letter-spacing: .02em; color: #1E1A16; border-bottom: 4px solid #1E1A16; padding-bottom: 10px; margin-bottom: 26px; }
+.cf-folder h3 b { color: #C8302A; font-weight: 400; font-size: 110px; }
+.cf-folder .cf-tag { position: absolute; left: 60px; top: -30px; font-family: 'IBM Plex Mono'; font-weight: 600; font-size: 20px; letter-spacing: .2em; color: #6A5636; }
+.cf-row { display: flex; gap: 24px; align-items: center; padding: 12px 0; border-bottom: 2px dashed rgba(30, 26, 22, .25); font-size: 32px; letter-spacing: .04em; text-transform: uppercase; }
+.cf-row span { width: 230px; color: #6A5636; } .cf-row b { font-weight: 700; }
+.cf-row mark { display: inline-block; background: #1E1A16; color: transparent; padding: 0 .2em; border-radius: 2px; }
+.cf-portrait { width: 300px; height: 360px; background: #F4EEE1; padding: 14px; box-shadow: 0 10px 20px rgba(0, 0, 0, .3); }
+.cf-portrait canvas { width: 100%; height: 100%; display: block; }
+.cf-note { width: 420px; padding: 40px 34px 34px; background: #F4EEE1; box-shadow: 0 20px 30px -14px rgba(0, 0, 0, .6); font-family: var(--font-mono); font-size: 30px; line-height: 1.35; color: #1E1A16; position: relative; }
+.cf-note::before { content: ''; position: absolute; top: -26px; left: 46px; width: 34px; height: 80px; border: 6px solid #9AA0A6; border-radius: 20px; border-bottom-color: transparent; }
+.cf-polaroid { width: 330px; padding: 18px 18px 64px; background: #FAF7F0; box-shadow: 0 30px 40px -20px rgba(0, 0, 0, .7); position: relative; font-family: var(--font-mono); font-size: 26px; color: #1E1A16; }
+.cf-polaroid .ph { height: 300px; overflow: hidden; } .cf-polaroid .ph canvas { width: 100%; height: 100%; display: block; }
+.cf-polaroid .cap { position: absolute; left: 0; right: 0; bottom: 16px; text-align: center; }
+.cf-polaroid::after { content: ''; position: absolute; top: -18px; left: 50%; width: 130px; height: 40px; margin-left: -65px; background: rgba(242, 230, 184, .85); transform: rotate(-4deg); }
+.cf-pin { width: 30px; height: 30px; border-radius: 50%; background: radial-gradient(circle at 35% 35%, #FF7A70, #C8302A 60%, #7A1611); box-shadow: 0 6px 8px rgba(0, 0, 0, .5); }
+.b-stamp { font-family: 'Anton'; color: #C8302A; mix-blend-mode: normal; opacity: .9; border-width: 9px; }

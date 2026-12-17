@@ -1,0 +1,90 @@
+{
+  "id": "voxel-world",
+  "number": 31,
+  "name": "Voxel World",
+  "look": "3D voxel island",
+  "tagline": "A cosy floating voxel island builds itself block by block: soft clay-like cubes drop in with a bounce, little houses and trees rise, tiny blocky people stroll around and labels float over each place while the camera slowly circles.",
+  "bestFor": "explaining a business or system as a little world, community and marketplaces, city and travel, education, games and creators, 'how it works' maps",
+  "family": "3d",
+  "palette": {
+    "sky": "#BFE6FF",
+    "sky2": "#FFE9D6",
+    "grass": "#7BC86C",
+    "dirt": "#B07A4E",
+    "roof": "#E4604E",
+    "wall": "#F4EBDD",
+    "water": "#5EC4E8",
+    "ink": "#203047"
+  },
+  "fonts": {
+    "display": "Nunito 900",
+    "labels": "Nunito 800"
+  },
+  "transition": {
+    "type": "zoom-in",
+    "dur": 0.6
+  },
+  "layers": {
+    "grain": 0.025
+  },
+  "captions": {
+    "mode": "chunk",
+    "max": 3,
+    "anim": "pop",
+    "y": 1420,
+    "punct": "minimal"
+  },
+  "motion": {
+    "ease": "pop",
+    "enter": "pop",
+    "text": "pop",
+    "beatsPerSecond": 1.1
+  },
+  "audio": {
+    "music": {
+      "mood": "playful",
+      "gainDb": -21
+    },
+    "voice": "warm, curious storyteller; friendly pace",
+    "sfx": [
+      "bubble",
+      "pop",
+      "click",
+      "chime",
+      "sparkle"
+    ]
+  },
+  "render": {
+    "needs": "webgl"
+  },
+  "aliases": [
+    "voxel",
+    "blocks",
+    "diorama",
+    "island",
+    "3d-world",
+    "little-world"
+  ],
+  "pick": {
+    "topics": [
+      "story",
+      "tech",
+      "teach"
+    ],
+    "feel": [
+      "cartoon",
+      "retro"
+    ],
+    "host": "none",
+    "india": false,
+    "hi": "गेमिंग, बच्चों के लिए और मज़ेदार एक्सप्लेनर"
+  },
+  "hiName": "वॉक्सेल वर्ल्ड",
+  "match": [
+    "voxel",
+    "little island",
+    "tiny world",
+    "diorama",
+    "block island"
+  ]
+}

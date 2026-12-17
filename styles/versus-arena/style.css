@@ -1,0 +1,53 @@
+/* Versus Arena: a dark fight-night stage, red vs blue corners, gold for the winner. */
+:root {
+  --bg: #0B0D14; --bg2: #141826; --ink: #FFFFFF; --ink2: rgba(255, 255, 255, .78); --muted: rgba(255, 255, 255, .55); --future: rgba(255, 255, 255, .25);
+  --accent: #FFD54A; --accent2: #FF9F1C; --accent-ink: #0B0D14; --accent-soft: rgba(255, 213, 74, .14);
+  --va-a: #FF3D3D; --va-b: #2F80FF; --good: #FFD54A; --bad: #FF3D3D;
+  --card: #151a28; --card-ink: #fff; --card-line: rgba(255, 255, 255, .1);
+  --font-display: 'Anton', 'Barlow Condensed', sans-serif; --tight: 0.005em; --h-xl: 190px; --h-l: 150px; --h-m: 110px;
+  --em-font: 'Anton', sans-serif; --em-style: normal; --em-weight: 400; --em-color: #FFD54A;
+  --cap-font: 'Anton', sans-serif; --cap-weight: 400; --cap-size: 76px; --cap-ink: #FFFFFF; --cap-now: #FFD54A; --vig: 0, 0, 0;
+}
+.b-bg { background: radial-gradient(70% 40% at 50% 45%, #1B2133, transparent 75%), linear-gradient(180deg, #07080D, #0E1220 60%, #07080D); }
+.b-title { font-weight: 400; text-transform: uppercase; }
+.b-cap { text-shadow: 0 6px 0 rgba(0, 0, 0, .55), 0 10px 30px rgba(0, 0, 0, .6); letter-spacing: .01em; }
+.va-arena { position: relative; width: 1080px; height: 1920px; overflow: hidden; }
+.va-arena .spot { position: absolute; top: -260px; width: 760px; height: 2300px; transform-origin: 50% 0; filter: blur(26px); clip-path: polygon(44% 0, 56% 0, 100% 100%, 0 100%); }
+.va-arena .spot.l { left: -330px; transform: rotate(-14deg); background: linear-gradient(180deg, rgba(255, 61, 61, .55), rgba(255, 61, 61, 0) 72%); }
+.va-arena .spot.r { right: -330px; transform: rotate(14deg); background: linear-gradient(180deg, rgba(47, 128, 255, .55), rgba(47, 128, 255, 0) 72%); }
+.va-arena .spot.c { left: 160px; background: linear-gradient(180deg, rgba(255, 240, 210, .22), rgba(255, 240, 210, 0) 70%); }
+.va-ropes { position: relative; width: 1080px; height: 260px; }
+.va-ropes b { position: absolute; left: 30px; right: 30px; height: 16px; border-radius: 8px; background: linear-gradient(180deg, #ffffff, #b9bccb); box-shadow: 0 14px 22px rgba(0, 0, 0, .55); }
+.va-ropes b:nth-of-type(1) { top: 24px; background: linear-gradient(180deg, #ff7b7b, #c81e1e); }
+.va-ropes b:nth-of-type(2) { top: 112px; }
+.va-ropes b:nth-of-type(3) { top: 200px; background: linear-gradient(180deg, #82b4ff, #1d4fd8); }
+.va-ropes .post { position: absolute; top: -30px; width: 50px; height: 300px; border-radius: 14px; background: linear-gradient(90deg, #1b1e29, #3b3f4f, #1b1e29); box-shadow: 0 20px 30px rgba(0, 0, 0, .5); }
+.va-ropes .post.l { left: 6px; border-top: 70px solid var(--va-a); } .va-ropes .post.r { right: 6px; border-top: 70px solid var(--va-b); }
+.va-board { display: flex; flex-direction: column; align-items: center; gap: 12px; }
+.va-board-row { display: flex; align-items: center; gap: 0; border-radius: 22px; overflow: hidden; background: #10131d; box-shadow: 0 0 0 3px rgba(255, 255, 255, .1), 0 30px 60px -20px rgba(0, 0, 0, .8); }
+.va-nm { padding: 18px 28px; font-family: 'Anton'; font-size: 48px; letter-spacing: .02em; color: #fff; min-width: 250px; }
+.va-nm.a { background: linear-gradient(90deg, #b91c1c, var(--va-a)); text-align: right; } .va-nm.b { background: linear-gradient(90deg, var(--va-b), #1e40af); }
+.va-sc { width: 96px; text-align: center; font-family: 'Anton'; font-size: 64px; color: #FFD54A; font-variant-numeric: tabular-nums; display: inline-block; }
+.va-board-row > i { font-style: normal; font-family: 'Anton'; font-size: 54px; color: rgba(255, 255, 255, .4); }
+.va-round { font-family: 'Barlow Condensed'; font-weight: 600; font-size: 30px; letter-spacing: .4em; color: rgba(255, 255, 255, .7); padding-left: .4em; }
+.va-fighter { display: flex; flex-direction: column; align-items: center; gap: 6px; width: 470px; text-align: center; }
+.va-badge { width: 300px; height: 300px; border-radius: 50%; display: grid; place-items: center; color: #fff; background: radial-gradient(circle at 35% 30%, color-mix(in srgb, var(--c) 65%, #fff), var(--c) 52%, color-mix(in srgb, var(--c) 55%, #000)); background-size: cover; background-position: center; box-shadow: 0 0 0 10px rgba(255, 255, 255, .07), 0 0 0 16px color-mix(in srgb, var(--c) 40%, transparent), 0 0 120px -10px var(--c); margin-bottom: 18px; }
+.va-name { font-family: 'Anton'; font-size: 124px; line-height: .95; color: #fff; text-shadow: 0 7px 0 var(--c), 0 16px 34px rgba(0, 0, 0, .7); white-space: nowrap; }
+.va-sub { font-family: 'Barlow Condensed'; font-weight: 600; font-size: 36px; letter-spacing: .22em; text-transform: uppercase; color: color-mix(in srgb, var(--c) 70%, #fff); }
+.va-vs { width: 210px; height: 210px; display: grid; place-items: center; border-radius: 50%; background: radial-gradient(circle at 40% 35%, #FFF3B0, #FFD54A 40%, #F59E0B 75%, #92400E); box-shadow: 0 0 0 9px #0B0D14, 0 0 0 16px #FFD54A, 0 0 110px rgba(255, 190, 60, .75); }
+.va-vs span { font-family: 'Anton'; font-size: 118px; color: #0B0D14; display: inline-block; transform: skewX(-8deg); margin-top: 6px; }
+.va-rt { text-align: center; } .va-rt small { display: block; font-family: 'Barlow Condensed'; font-weight: 600; font-size: 38px; letter-spacing: .45em; color: #FFD54A; padding-left: .45em; }
+.va-rt b { display: block; font-family: 'Anton'; font-weight: 400; font-size: 180px; line-height: 1; color: #fff; text-shadow: 0 12px 40px rgba(0, 0, 0, .65); }
+.va-stat { width: 820px; }   /* keeps the right-hand value clear of the app's buttons */ .va-stat-l { text-align: center; font-family: 'Barlow Condensed'; font-weight: 600; font-size: 38px; letter-spacing: .3em; text-transform: uppercase; color: rgba(255, 255, 255, .75); margin-bottom: 14px; padding-left: .3em; }
+.va-stat-row { display: flex; align-items: center; gap: 22px; }
+.va-v { width: 170px; font-family: 'Anton'; font-weight: 400; font-size: 76px; line-height: 1; } .va-v.a { text-align: right; color: #FF7070; } .va-v.b { color: #79AEFF; }
+.va-track { position: relative; flex: 1; height: 48px; border-radius: 24px; background: rgba(255, 255, 255, .08); overflow: hidden; }
+.va-track .fa { position: absolute; right: 50%; top: 0; bottom: 0; background: linear-gradient(90deg, #ff9a9a, var(--va-a)); }
+.va-track .fb { position: absolute; left: 50%; top: 0; bottom: 0; background: linear-gradient(90deg, var(--va-b), #9cc2ff); }
+.va-track em { position: absolute; left: 50%; top: 0; bottom: 0; width: 8px; margin-left: -4px; background: #0B0D14; }
+.va-stat.win-a .va-v.a, .va-stat.win-b .va-v.b { color: #FFD54A; text-shadow: 0 0 34px rgba(255, 213, 74, .8); }
+.va-flash { width: 1400px; height: 2300px; background: #fff; }
+.va-trophy { filter: drop-shadow(0 30px 40px rgba(0, 0, 0, .6)) drop-shadow(0 0 60px rgba(255, 200, 60, .45)); }
+.va-champ { text-align: center; } .va-champ small { display: block; font-family: 'Barlow Condensed'; font-weight: 600; font-size: 42px; letter-spacing: .5em; color: #FFD54A; padding-left: .5em; }
+.va-champ b { display: block; font-family: 'Anton'; font-weight: 400; font-size: 230px; line-height: .95; color: #fff; text-shadow: 0 10px 0 var(--c, var(--va-b)), 0 0 80px color-mix(in srgb, var(--c, var(--va-b)) 70%, transparent); }
+.b-stamp.is-accent { color: #FFD54A; mix-blend-mode: normal; text-shadow: 0 0 30px rgba(255, 213, 74, .5); font-family: 'Anton'; }

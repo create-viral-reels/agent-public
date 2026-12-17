@@ -1,0 +1,93 @@
+{
+  "id": "versus-arena",
+  "number": 25,
+  "name": "Versus Arena",
+  "look": "X vs Y fight night",
+  "tagline": "A fight night for ideas: a dark arena with spotlights and ring ropes, two corners in red and blue, a scoreboard, slam-in names, head-to-head stat bars and a gold trophy for the winner.",
+  "bestFor": "X vs Y comparisons, tool shoot-outs, myth vs fact, old way vs new way, product battles, debates, 'which is better'",
+  "family": "bold",
+  "palette": {
+    "night": "#0B0D14",
+    "red": "#FF3D3D",
+    "blue": "#2F80FF",
+    "gold": "#FFD54A",
+    "white": "#FFFFFF"
+  },
+  "fonts": {
+    "display": "Anton",
+    "label": "Barlow Condensed 600",
+    "body": "Inter 700"
+  },
+  "transition": {
+    "type": "whip-left",
+    "dur": 0.4
+  },
+  "layers": {
+    "grain": 0.05,
+    "vignette": 0.45
+  },
+  "captions": {
+    "mode": "chunk",
+    "max": 3,
+    "anim": "pop",
+    "y": 1380,
+    "punct": "strip",
+    "upper": true
+  },
+  "motion": {
+    "ease": "snap",
+    "enter": "slam",
+    "text": "pop",
+    "beatsPerSecond": 1.6
+  },
+  "audio": {
+    "music": {
+      "mood": "tension",
+      "gainDb": -20
+    },
+    "voice": "hype sports commentator, punchy but clear",
+    "sfx": [
+      "impact",
+      "whoosh",
+      "ding",
+      "riser",
+      "stamp",
+      "success"
+    ]
+  },
+  "rules": [
+    "max 3 white flashes per reel, never two within 0.5 s",
+    "always show where the numbers come from"
+  ],
+  "aliases": [
+    "versus",
+    "vs",
+    "battle",
+    "fight",
+    "comparison",
+    "showdown"
+  ],
+  "pick": {
+    "topics": [
+      "tech",
+      "story",
+      "news",
+      "money"
+    ],
+    "feel": [
+      "bold"
+    ],
+    "host": "none",
+    "india": false,
+    "hi": "X बनाम Y मुकाबला"
+  },
+  "hiName": "वर्सस एरीना",
+  "match": [
+    "versus",
+    "vs",
+    "fight",
+    "battle",
+    "comparison",
+    "मुकाबला"
+  ]
+}

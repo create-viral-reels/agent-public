@@ -1,0 +1,91 @@
+{
+  "id": "aurora-glass",
+  "number": 33,
+  "name": "Aurora Glass",
+  "look": "aurora + glass",
+  "tagline": "Calm and premium: slow aurora light flowing behind frosted-glass cards, white type with a soft italic serif, rings that fill, switches that flip on and numbers that glide.",
+  "bestFor": "fintech and banking, wellness and sleep, health apps, AI assistants, premium subscriptions, meditation, smart home",
+  "family": "premium",
+  "palette": {
+    "night": "#0B1026",
+    "teal": "#2DE2C6",
+    "violet": "#8B5CF6",
+    "rose": "#FF7AB6",
+    "sky": "#5AB8FF",
+    "white": "#FFFFFF"
+  },
+  "fonts": {
+    "display": "Inter 700",
+    "accent": "Instrument Serif italic",
+    "numbers": "Inter 600 tabular"
+  },
+  "transition": {
+    "type": "blur",
+    "dur": 0.6
+  },
+  "layers": {
+    "grain": 0.035
+  },
+  "captions": {
+    "mode": "chunk",
+    "max": 3,
+    "anim": "blur",
+    "y": 1420,
+    "punct": "minimal"
+  },
+  "motion": {
+    "ease": "silk",
+    "enter": "blur",
+    "text": "blur",
+    "beatsPerSecond": 0.9
+  },
+  "audio": {
+    "music": {
+      "mood": "ambient",
+      "gainDb": -21
+    },
+    "voice": "calm, warm and reassuring; unhurried",
+    "sfx": [
+      "chime",
+      "bubble",
+      "whoosh-soft",
+      "sparkle",
+      "click"
+    ]
+  },
+  "rules": [
+    "no shakes, flashes or hard cuts"
+  ],
+  "variants": {
+    "dawn": "light version: pearl background, aurora at 60% strength, dark text"
+  },
+  "aliases": [
+    "aurora",
+    "glass",
+    "calm",
+    "premium",
+    "fintech",
+    "wellness"
+  ],
+  "pick": {
+    "topics": [
+      "money",
+      "tech",
+      "lifestyle"
+    ],
+    "feel": [
+      "cinematic",
+      "clean"
+    ],
+    "host": "none",
+    "india": false,
+    "hi": "फ़िनटेक, वेलनेस और प्रीमियम ऐप"
+  },
+  "hiName": "ऑरोरा ग्लास",
+  "match": [
+    "aurora",
+    "northern lights",
+    "calm premium",
+    "glass cards"
+  ]
+}

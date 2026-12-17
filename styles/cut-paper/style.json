@@ -1,0 +1,91 @@
+{
+  "id": "cut-paper",
+  "number": 40,
+  "name": "Cut-Paper Land",
+  "look": "paper-cut landscape",
+  "tagline": "A little world cut from coloured paper: layered hills slide up with soft paper shadows, a smiling sun rises, houses, trees and a temple pop up, a paper plane loops along a dotted trail, birds flap, and every idea arrives on a hand-cut paper sign.",
+  "bestFor": "stories and journeys, kids and education, small businesses and towns, travel and places, gentle explainers, festivals and seasons, 'how it started' stories, nature and environment, calm brand films",
+  "family": "playful",
+  "palette": {
+    "paper": "#F3EBDD",
+    "teal": "#3FA796",
+    "green": "#7CC36E",
+    "deep": "#2D6F64",
+    "sun": "#FFC93C",
+    "red": "#E8553F",
+    "sky": "#BFE3F0",
+    "ink": "#2E2A24"
+  },
+  "fonts": {
+    "display": "Nunito 900",
+    "body": "Nunito 700"
+  },
+  "transition": {
+    "type": "slide-up",
+    "dur": 0.5
+  },
+  "layers": {
+    "paper": 0.55,
+    "grain": 0.02
+  },
+  "captions": {
+    "mode": "chunk",
+    "max": 3,
+    "anim": "pop",
+    "y": 1420,
+    "punct": "minimal"
+  },
+  "motion": {
+    "ease": "spring(0.35)",
+    "enter": "paper-up",
+    "text": "pop",
+    "beatsPerSecond": 1.1
+  },
+  "audio": {
+    "music": {
+      "mood": "playful",
+      "gainDb": -21
+    },
+    "voice": "warm storyteller, gentle and smiling",
+    "sfx": [
+      "pageflip",
+      "pop",
+      "sparkle",
+      "whoosh-soft",
+      "chime"
+    ]
+  },
+  "pick": {
+    "topics": [
+      "story",
+      "teach",
+      "lifestyle",
+      "festive"
+    ],
+    "feel": [
+      "handmade",
+      "cartoon"
+    ],
+    "host": "none",
+    "india": false,
+    "hi": "कागज़ से कटी छोटी सी दुनिया: कहानियाँ, बच्चों के लिए, सफ़र और त्योहार"
+  },
+  "aliases": [
+    "paper-cut",
+    "cutout",
+    "paper-land",
+    "papercraft",
+    "storybook",
+    "kids"
+  ],
+  "hiName": "कट-पेपर लैंड",
+  "match": [
+    "paper cut",
+    "cut paper",
+    "paper world",
+    "paper land",
+    "village",
+    "kagaz ki duniya",
+    "कागज़"
+  ]
+}

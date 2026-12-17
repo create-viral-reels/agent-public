@@ -1,0 +1,46 @@
+/* Orange Editorial: saturated orange ground, white Instrument Serif headlines, obsidian chapter cards, cream app UI. */
+:root {
+  --bg: #E8692A; --bg2: #D95B1F; --ink: #FFFFFF; --ink2: rgba(255, 255, 255, .88); --muted: rgba(255, 255, 255, .66); --future: rgba(255, 255, 255, .34);
+  --accent: #0D1117; --accent-ink: #F6F4F0; --accent2: #FFD3B0; --accent-soft: rgba(13, 17, 23, .12);
+  --card: #F6F4F0; --card-ink: #17130F; --card-line: rgba(23, 19, 15, .09); --card2: #EEE9E1;
+  --dark: #0D1117; --dark2: #161B22; --dark-ink: #F6F4F0; --dark-line: rgba(255, 255, 255, .08);
+  --good: #2FBF71; --bad: #E5484D;
+  --font-display: 'Instrument Serif', Georgia, serif; --font-body: 'Inter', sans-serif; --font-mono: 'JetBrains Mono', monospace;
+  --em-font: 'Instrument Serif', serif; --em-color: #FFFFFF; --em-weight: 400;
+  --tight: -0.015em; --h-xl: 168px; --h-l: 128px; --h-m: 96px; --h-s: 72px; --h-xs: 54px;
+  --radius: 34px; --shadow: 0 50px 90px -40px rgba(70, 20, 0, .55), 0 14px 30px -14px rgba(70, 20, 0, .35);
+  --cap-font: 'Inter', sans-serif; --cap-weight: 700; --cap-size: 56px; --cap-ink: #FFFFFF; --cap-now: #FFFFFF;
+}
+.b-bg { background: radial-gradient(130% 75% at 50% 0%, #F27B37 0%, #E8692A 46%, #D95A1D 100%); }
+.b-title { font-weight: 400; line-height: .96; }
+.b-title em { color: #fff; }
+.b-body, .b-card-text { font-family: 'Inter', sans-serif; }
+.b-card-title, .b-win-title, .b-prompt-text, .b-check, .b-li, .b-btn, .b-pill, .b-chip, .b-toast, .b-stat-label { font-family: 'Inter', sans-serif; }
+.b-card.is-light .b-card-title, .b-win.is-light .oe-greet { font-family: 'Instrument Serif', serif; font-weight: 400; letter-spacing: -0.01em; }
+.b-cap { text-shadow: 0 3px 18px rgba(90, 30, 0, .45); }
+.b-stamp { font-family: 'Inter', sans-serif; font-weight: 800; letter-spacing: .08em; border-width: 7px; }
+.b-stamp.is-accent { color: #E8692A; mix-blend-mode: normal; }
+
+/* black label pill: "01 // SETUP" */
+.oe-label { display: inline-flex; align-items: center; height: 64px; padding: 0 28px; border-radius: 999px; background: #0D1117; color: #F6F4F0;
+  font-family: 'JetBrains Mono', monospace; font-weight: 700; font-size: 26px; letter-spacing: .2em; text-transform: uppercase; white-space: nowrap; }
+/* obsidian chapter card */
+.oe-dark { background: radial-gradient(90% 60% at 50% 45%, #182029 0%, #0D1117 70%); }
+.oe-chapter { width: 820px; padding: 90px 70px 70px; border-radius: 44px; background: linear-gradient(180deg, rgba(255, 255, 255, .06), rgba(255, 255, 255, .02)); border: 2px solid rgba(255, 255, 255, .07);
+  box-shadow: 0 60px 120px -50px #000, inset 0 1px 0 rgba(255, 255, 255, .08); display: flex; flex-direction: column; align-items: center; gap: 46px; }
+.oe-chapter-title { font-family: 'Instrument Serif', serif; font-style: italic; font-size: 190px; line-height: .9; color: #FFE9DA;
+  text-shadow: 0 0 2px #FFB27A, 0 0 22px rgba(232, 105, 42, .9), 0 0 60px rgba(232, 105, 42, .55); letter-spacing: -0.01em; }
+.oe-chapter .b-steps .b-step { background: rgba(255, 255, 255, .07); color: rgba(255, 255, 255, .5); }
+.oe-chapter .b-steps .b-step[data-st="on"] { background: #E8692A; color: #fff; box-shadow: 0 0 34px -4px #E8692A; }
+/* "Claude is thinking" orbit */
+.oe-orbit { position: relative; width: 150px; height: 150px; }
+.oe-orbit-core { position: absolute; inset: 44px; border-radius: 50%; background: #E8692A; box-shadow: 0 0 30px rgba(232, 105, 42, .6); }
+.oe-orbit-ring { position: absolute; inset: 0; animation: oe-spin 4.5s linear infinite; }
+.oe-orbit-ring i { position: absolute; left: 50%; top: 50%; width: 18px; height: 18px; margin: -9px; border-radius: 50%; background: #0D1117; }
+@keyframes oe-spin { to { transform: rotate(360deg); } }
+/* style-sheet rows */
+.oe-rows { display: flex; flex-direction: column; }
+.oe-row { display: grid; grid-template-columns: 210px 1fr; padding: 22px 0; border-top: 2px solid rgba(23, 19, 15, .08); font-family: 'Inter', sans-serif; font-size: 32px; }
+.oe-row:first-child { border-top: 0; } .oe-row b { color: #E8692A; font-weight: 700; } .oe-row span { color: #17130F; font-weight: 500; }
+.oe-greet { font-size: 76px; color: #17130F; text-align: center; }
+.oe-spark { color: #E8692A; text-align: center; }

@@ -1,0 +1,92 @@
+{
+  "id": "crayon-host",
+  "number": 38,
+  "name": "Crayon Host",
+  "look": "crayon presenter + app cards",
+  "tagline": "A warm cream page and a hand-drawn host with a crayon texture who stands at the bottom and reacts to every line (points up, waves, thinks, shrugs, cheers), while clean app cards, stats and steps pop in above. Black headlines with one red-orange italic word.",
+  "bestFor": "faceless creator explainers, AI tools and 'how I did it' reels, step-by-step tutorials, growth stories with numbers, product and course walkthroughs, comment-to-get-the-link reels, any topic told by a friendly character",
+  "family": "editorial",
+  "palette": {
+    "cream": "#F1ECE4",
+    "ink": "#1E1A16",
+    "red": "#EE4B2B",
+    "card": "#FFFFFF",
+    "teal": "#2F8F83",
+    "grey": "#8B8378"
+  },
+  "fonts": {
+    "display": "Inter 800",
+    "accent": "Instrument Serif italic (red-orange)",
+    "body": "Inter 600"
+  },
+  "transition": {
+    "type": "fade",
+    "dur": 0.3
+  },
+  "layers": {
+    "grain": 0.035
+  },
+  "captions": {
+    "mode": "off"
+  },
+  "motion": {
+    "ease": "swift",
+    "enter": "pop",
+    "text": "rise",
+    "beatsPerSecond": 1.3
+  },
+  "audio": {
+    "music": {
+      "mood": "playful",
+      "gainDb": -24
+    },
+    "voice": "friendly, upbeat creator talking to a friend; clear and quick",
+    "sfx": [
+      "pop",
+      "tick",
+      "swoosh",
+      "success",
+      "click"
+    ]
+  },
+  "narrator": {
+    "hairStyle": "side",
+    "hair": "#2B1E16",
+    "skin": "#C68863",
+    "top": "#2F8F83",
+    "top2": "#F1ECE4",
+    "glasses": true
+  },
+  "pick": {
+    "topics": [
+      "tech",
+      "teach",
+      "business",
+      "motivation"
+    ],
+    "feel": [
+      "handmade",
+      "clean",
+      "cartoon"
+    ],
+    "host": "character",
+    "india": true,
+    "hi": "एक कार्टून होस्ट जो हर लाइन पर रिएक्ट करे, ऊपर ऐप कार्ड्स: टूल्स, ट्यूटोरियल और ग्रोथ स्टोरी"
+  },
+  "aliases": [
+    "crayon",
+    "host",
+    "presenter",
+    "faceless",
+    "creator-explainer",
+    "pencil-host"
+  ],
+  "hiName": "क्रेयॉन होस्ट",
+  "match": [
+    "crayon",
+    "crayon character",
+    "drawn host",
+    "faceless creator",
+    "क्रेयॉन"
+  ]
+}

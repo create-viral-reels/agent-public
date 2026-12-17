@@ -1,0 +1,101 @@
+{
+  "id": "myth-buster",
+  "number": 52,
+  "name": "Myth Buster",
+  "look": "caution-tape myth vs fact explainer",
+  "tagline": "Bust one myth per reel: a near-black page between yellow-and-black caution tape, a red MYTH BUSTER tag, the myth on a cream case-file card that gets a red MYTH stamp, a giant yellow 'NAHI.', then one clean neon widget per line (red line drawings, stat cards that count up, progress bars, pills) while word-by-word captions light up with yellow keyword boxes.",
+  "bestFor": "myth vs fact reels, sex education and body myths, health myths, money and science myths, 'kya ye sach hai?' series, debunking viral claims, calm-but-bold education",
+  "family": "editorial",
+  "palette": {
+    "page": "#141315",
+    "card": "#1E1D20",
+    "line": "#2E2D31",
+    "yellow": "#F4D23C",
+    "red": "#E8283C",
+    "green": "#3DDC84",
+    "cream": "#F1EEE8",
+    "ink": "#FFFFFF",
+    "muted": "#8E8B92"
+  },
+  "fonts": {
+    "display": "Archivo 900 at 125% width",
+    "captions": "Archivo 700, keywords on yellow boxes"
+  },
+  "transition": {
+    "type": "cut",
+    "dur": 0
+  },
+  "layers": {
+    "grain": 0.02,
+    "vignette": 0.45
+  },
+  "captions": {
+    "mode": "chunk",
+    "max": 8,
+    "maxChars": 38,
+    "y": 1360,
+    "anim": "none",
+    "punct": "keep",
+    "lead": 0.04,
+    "hold": 0.5,
+    "gap": 0.4
+  },
+  "motion": {
+    "ease": "snap",
+    "enter": "pop",
+    "text": "rise",
+    "beatsPerSecond": 1.1
+  },
+  "audio": {
+    "music": {
+      "mood": "lofi",
+      "gainDb": -24
+    },
+    "voice": "confident, warm, matter-of-fact friend; clear, never giggly or preachy",
+    "sfx": [
+      "stamp",
+      "pop",
+      "tick",
+      "ding",
+      "whoosh",
+      "click"
+    ]
+  },
+  "rules": [
+    "one myth per reel, on the case file at the start",
+    "one widget per caption line, centred above the captions",
+    "captions appear word by word; keywords on yellow boxes",
+    "red = the myth / risk, yellow = the key fact, green = normal / safe"
+  ],
+  "aliases": [
+    "myth buster",
+    "myth",
+    "mythbuster",
+    "caution tape",
+    "fact check",
+    "myth vs fact"
+  ],
+  "pick": {
+    "topics": [
+      "teach",
+      "lifestyle",
+      "story"
+    ],
+    "feel": [
+      "bold",
+      "clean"
+    ],
+    "host": "none",
+    "india": true,
+    "hi": "मिथ बस्टर: एक मिथ, केस फ़ाइल, बड़ा 'नहीं', फिर सच"
+  },
+  "hiName": "मिथ बस्टर",
+  "match": [
+    "myth buster",
+    "myth vs fact",
+    "caution tape",
+    "case file myth",
+    "nahi myth",
+    "मिथ बस्टर"
+  ]
+}
