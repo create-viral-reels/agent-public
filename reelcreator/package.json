@@ -1,0 +1,12 @@
+{
+  "name": "reelcreator",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Create Viral Reels Mac agent (contract docs/BUILD-CONTRACT.md §5-§8). Node 22.24 stdlib only.",
+  "type": "module",
+  "bin": { "reelcreator": "reelcreator.mjs" },
+  "engines": { "node": ">=22.13" },
+  "scripts": {
+    "test": "node --disable-warning=ExperimentalWarning --test --test-concurrency=1 test/*.test.mjs"
+  }
+}

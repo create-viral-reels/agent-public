@@ -1,0 +1,87 @@
+// Capability report for /hello (contract §5.2).
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { execFileSync } from 'node:child_process';
+import { AGENT_VERSION, SLOTS } from './config.mjs';
+import { runProcess, wrapperEnv, isExecutable } from './env.mjs';
+import { claudeVersion } from './claude.mjs';
+
+function sysctl(name) {
+  try { return execFileSync('/usr/sbin/sysctl', ['-n', name], { encoding: 'utf8' }).trim(); } catch { return null; }
+}
+
+export function engineInfo(P) {
+  const cli = path.join(P.engineDir, 'cli.mjs');
+  let version = null;
+  try { version = JSON.parse(fs.readFileSync(path.join(P.engineDir, 'package.json'), 'utf8')).version || null; } catch { /* missing */ }
+  const installed = fs.existsSync(cli) && isExecutable(P.cvrReel) && !!version;
+  let styles = [];
+  try {
+    const d = path.join(P.engineDir, 'styles');
+    styles = fs.readdirSync(d).filter((x) => /^[a-z0-9][a-z0-9-]{0,63}$/.test(x) && fs.existsSync(path.join(d, x, 'style.json'))).sort();
+  } catch { /* no styles */ }
+  return { installed, version, styles };
+}
+
+export async function ffmpegVersion(P) {
+  if (!isExecutable(P.ffmpeg) || !isExecutable(P.ffprobe)) return null;
+  try {
+    const r = await runProcess(P.ffmpeg, ['-hide_banner', '-version'], { env: wrapperEnv(), timeoutMs: 15_000 });
+    const m = /ffmpeg version (\S+)/.exec(r.stdout);
+    return m ? m[1] : (r.code === 0 ? 'unknown' : null);
+  } catch { return null; }
+}
+
+export function diskFreeGb(dir) {
+  try {
+    const s = fs.statfsSync(dir);
+    return Math.round((s.bavail * s.bsize) / 2 ** 30 * 10) / 10;
+  } catch { return null; }
+}
+
+/** HyperFrames (second renderer): installed when the wrapper, the CLI, its Chrome and the local assets exist. */
+export function hyperframesInfo(P) {
+  let version = null;
+  try { version = JSON.parse(fs.readFileSync(path.join(P.hfDir, 'node_modules', 'hyperframes', 'package.json'), 'utf8')).version || null; } catch { /* missing */ }
+  let chrome = false;
+  try { const b = fs.readFileSync(path.join(P.hfDir, 'browser-path'), 'utf8').trim(); chrome = !!b && isExecutable(b); } catch { /* missing */ }
+  const assets = fs.existsSync(path.join(P.hfDir, 'assets', 'gsap.min.js'));
+  return { installed: !!version && chrome && assets && isExecutable(P.cvrHf), version };
+}
+
+/** Carousels (engine `carousel` command): installed when the engine is and ships its carousel renderer. */
+export function carouselInfo(P) {
+  const files = ['carousel/runtime.js', 'carousel/carousel.css', 'lib/carousel-render.mjs'];
+  return { installed: engineInfo(P).installed && files.every((f) => fs.existsSync(path.join(P.engineDir, f))) };
+}
+
+/** Static-ish facts; claude status and jobs are added by the caller. */
+export async function collectCaps(P) {
+  const eng = engineInfo(P);
+  const perf = Number(sysctl('hw.perflevel0.physicalcpu')) || null;
+  return {
+    agentVersion: AGENT_VERSION,
+    platform: `darwin-${process.arch === 'arm64' ? 'arm64' : 'x64'}`,
+    cores: os.cpus().length,
+    perfCores: perf,
+    ramGb: Math.round(os.totalmem() / 2 ** 30),
+    diskFreeGb: diskFreeGb(fs.existsSync(P.root) ? P.root : os.homedir()),
+    node: process.versions.node,
+    ffmpeg: await ffmpegVersion(P),
+    claudeVersion: await claudeVersion(P),
+    engine: { installed: eng.installed, version: eng.version },
+    hyperframes: hyperframesInfo(P),
+    carousel: carouselInfo(P),
+    styles: eng.styles,
+    slots: { render: SLOTS.render, claude: SLOTS.claude },
+  };
+}
+
+/** Hash of what matters for scheduling (free disk rounded to whole GB, checkedAt ignored). */
+export function capsHash(hello) {
+  const h = { ...hello, diskFreeGb: hello.diskFreeGb == null ? null : Math.floor(hello.diskFreeGb), jobs: undefined };
+  if (h.claude) h.claude = { loggedIn: h.claude.loggedIn, email: h.claude.email, subscriptionType: h.claude.subscriptionType };
+  return crypto.createHash('sha256').update(JSON.stringify(h)).digest('hex');
+}

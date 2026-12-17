@@ -1,0 +1,19 @@
+{
+ "note": "Local vendor/ paths that motion items (saas/api/reels_api/motion_vendor.json) and compositions load -> the file in ROOT/runtime/hyperframes/node_modules that setup.sh copies to ROOT/runtime/hyperframes/vendor/. GSAP is the one copy hyperframes vendors (HF_GSAP_VERSION).",
+ "files": {
+  "vendor/gsap.min.js": "hyperframes/dist/vendor/npm/gsap@{GSAP}/dist/gsap.min.js",
+  "vendor/CustomEase.min.js": "hyperframes/dist/vendor/npm/gsap@{GSAP}/dist/CustomEase.min.js",
+  "vendor/MotionPathPlugin.min.js": "hyperframes/dist/vendor/npm/gsap@{GSAP}/dist/MotionPathPlugin.min.js",
+  "vendor/d3@7.9.0/dist/d3.min.js": "d3/dist/d3.min.js",
+  "vendor/lottie-web@5.12.2/build/player/lottie_light.min.js": "lottie-web/build/player/lottie_light.min.js",
+  "vendor/three.js@r128/three.min.js": "three-r128/build/three.min.js",
+  "vendor/three@0.147.0/build/three.min.js": "three/build/three.min.js",
+  "vendor/three@0.147.0/examples/js/postprocessing/EffectComposer.js": "three/examples/js/postprocessing/EffectComposer.js",
+  "vendor/three@0.147.0/examples/js/postprocessing/RenderPass.js": "three/examples/js/postprocessing/RenderPass.js",
+  "vendor/three@0.147.0/examples/js/postprocessing/ShaderPass.js": "three/examples/js/postprocessing/ShaderPass.js",
+  "vendor/three@0.147.0/examples/js/postprocessing/UnrealBloomPass.js": "three/examples/js/postprocessing/UnrealBloomPass.js",
+  "vendor/three@0.147.0/examples/js/shaders/CopyShader.js": "three/examples/js/shaders/CopyShader.js",
+  "vendor/three@0.147.0/examples/js/shaders/LuminosityHighPassShader.js": "three/examples/js/shaders/LuminosityHighPassShader.js",
+  "vendor/topojson-client@3.1.0/dist/topojson-client.min.js": "topojson-client/dist/topojson-client.min.js"
+ }
+}

@@ -1,0 +1,78 @@
+// Paths, versions and tunables (contract §1, §8). Every path can be moved by an env var so tests run in a temp dir.
+import os from 'node:os';
+import path from 'node:path';
+
+export const AGENT_VERSION = '0.1.0';
+export const MIN_NODE = [22, 13];
+export const SLOTS = { render: 1, claude: 2, login: 1 };
+export const JOB_SLOT = {
+  render: 'render', inspire: 'claude', research: 'claude', claude_ask: 'claude',
+  claude_login: 'login', claude_logout: 'login', render_import: 'login',
+  hf_render: 'render', motion_preview: 'render',   // HyperFrames (second renderer): lib/jobs/hf_render.mjs
+  carousel_render: 'render',   // carousels: lib/jobs/carousel_render.mjs
+};
+export const ALLOWED_PLATFORMS = ['darwin-arm64', 'darwin-x64'];
+
+export function defaultRoot() {
+  return path.join(os.homedir(), 'Library', 'Application Support', 'CreateViralReels');
+}
+
+/** All locations the agent touches. `env` defaults to process.env. */
+export function paths(env = process.env) {
+  const root = env.CVR_ROOT || defaultRoot();
+  const stateDir = env.RC_STATE_DIR || path.join(root, 'reelcreator-state');
+  const logDir = env.RC_LOG_DIR || path.join(os.homedir(), 'Library', 'Logs', 'CreateViralReels');
+  return {
+    root,
+    bin: path.join(root, 'bin'),
+    cvrClaude: path.join(root, 'bin', 'cvr-claude'),
+    claudeBin: path.join(root, 'claude', 'bin', 'claude'),
+    cvrReel: path.join(root, 'bin', 'cvr-reel'),
+    ffmpeg: path.join(root, 'runtime', 'ffmpeg', 'ffmpeg'),
+    ffprobe: path.join(root, 'runtime', 'ffmpeg', 'ffprobe'),
+    nodeDir: path.join(root, 'runtime', 'node', 'bin'),
+    cvrHf: path.join(root, 'bin', 'cvr-hf'),                    // HyperFrames CLI wrapper (setup.sh write_hf_wrapper)
+    hfDir: path.join(root, 'runtime', 'hyperframes'),
+    engineDir: path.join(root, 'engine'),
+    legacyJobsDir: path.join(root, 'state', 'jobs'),
+    workspace: path.join(root, 'workspace'),
+    claudeHome: path.join(root, 'claude-home'),
+    stateDir,
+    dbFile: path.join(stateDir, 'reelcreator.db'),
+    jobsDir: path.join(stateDir, 'jobs'),
+    shimDir: path.join(stateDir, 'shims'),
+    logDir,
+    logFile: path.join(logDir, 'reelcreator.log'),
+  };
+}
+
+const num = (v, d) => (v != null && v !== '' && Number.isFinite(+v) ? +v : d);
+
+/** Timing knobs (ms unless noted). Tests shrink them through env vars. */
+export function tunables(env = process.env) {
+  return {
+    pollTimeoutMs: num(env.RC_POLL_TIMEOUT_MS, 40_000),        // server answers within 25 s
+    backoffBaseMs: num(env.RC_BACKOFF_BASE_MS, 1000),
+    backoffMaxMs: num(env.RC_BACKOFF_MAX_MS, 30_000),
+    statusEveryMs: num(env.RC_STATUS_EVERY_MS, 5 * 60_000),
+    pruneEveryMs: num(env.RC_PRUNE_EVERY_MS, 60_000),
+    workDirTtlMs: num(env.RC_WORKDIR_TTL_MS, 24 * 3600_000),
+    loginCodeWaitMs: num(env.RC_LOGIN_WAIT_MS, 15 * 60_000),
+    loginUrlWaitMs: num(env.RC_LOGIN_URL_WAIT_MS, 45_000),
+    loginResultWaitMs: num(env.RC_LOGIN_RESULT_WAIT_MS, 40_000),
+    loginSettleMs: num(env.RC_LOGIN_SETTLE_MS, 2000),
+    renderTimeoutMs: num(env.RC_RENDER_TIMEOUT_MS, 30 * 60_000),
+    hfCheckTimeoutMs: num(env.RC_HF_CHECK_TIMEOUT_MS, 6 * 60_000),
+    renderWorkers: env.RC_RENDER_WORKERS ? Math.max(1, Math.min(8, +env.RC_RENDER_WORKERS | 0)) : null,
+    ffTimeoutMs: num(env.RC_FF_TIMEOUT_MS, 300_000),
+    sttTimeoutMs: num(env.RC_STT_TIMEOUT_MS, 180_000),
+    elevenApi: (env.RC_ELEVENLABS_API || 'https://api.elevenlabs.io').replace(/\/+$/, ''),
+    progressMinMs: num(env.RC_PROGRESS_MIN_MS, 1000),
+    logFlushMs: num(env.RC_LOG_FLUSH_MS, 500),           // live-log batches (kind log in the outbox)
+  };
+}
+
+export function nodeOk(version = process.versions.node) {
+  const [a, b] = version.split('.').map(Number);
+  return a > MIN_NODE[0] || (a === MIN_NODE[0] && b >= MIN_NODE[1]);
+}

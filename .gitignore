@@ -1,0 +1,10 @@
+.DS_Store
+node_modules/
+*.log
+*.db
+*.db-journal
+.env
+.env.*
+# test and scratch output
+reelcreator/test/out/
+tmp/
