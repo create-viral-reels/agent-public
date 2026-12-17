@@ -1,0 +1,99 @@
+{
+  "id": "liquid-motion",
+  "number": 2,
+  "name": "Liquid Motion",
+  "look": "code-made showreel",
+  "tagline": "A 60 fps motion-design showreel made in code: every beat switches technique (a point of light, a light streak, heavy kinetic type, a 3D simulation, live data, flowing particles, product UI, liquid metaballs) inside one viewfinder HUD, in navy, signal orange and electric blue.",
+  "bestFor": "AI and tech showcases, 'made with code' reels, product and SaaS launches, agency and creator showreels, feature sizzles, event openers, brand identity reveals",
+  "family": "signature",
+  "palette": {
+    "navy": "#0F1426",
+    "orange": "#FF5B1F",
+    "blue": "#2E4BFF",
+    "paper": "#EEF0F3",
+    "ink": "#0B0B0E",
+    "cream": "#FFE9DC"
+  },
+  "fonts": {
+    "wordmark": "Archivo 900 at 125% width (included in fonts/extra) / Figtree 900 widened if missing",
+    "serif": "Instrument Serif italic",
+    "numbers": "Inter 800",
+    "hud": "JetBrains Mono"
+  },
+  "transition": {
+    "type": "cut",
+    "dur": 0
+  },
+  "layers": {
+    "grain": 0.035
+  },
+  "render": {
+    "fps": 60,
+    "blur": 2
+  },
+  "captions": {
+    "mode": "chunk",
+    "max": 3,
+    "anim": "pop",
+    "y": 1420,
+    "punct": "minimal"
+  },
+  "motion": {
+    "ease": "swift",
+    "enter": "smear",
+    "text": "blur",
+    "beatsPerSecond": 2
+  },
+  "audio": {
+    "music": {
+      "mood": "bright-tech",
+      "gainDb": -16,
+      "gainDbNoVoice": 0,
+      "bpm": 120
+    },
+    "voice": "optional: confident, crisp narrator; most reels run on music and hits",
+    "sfx": [
+      "cc0/hit",
+      "cc0/sub",
+      "cc0/riser",
+      "cc0/swell",
+      "cc0/whoosh",
+      "cc0/glitch",
+      "cc0/tick",
+      "cc0/click",
+      "cc0/success",
+      "cc0/swipe",
+      "cc0/blob"
+    ],
+    "sfxGain": 0.8
+  },
+  "aliases": [
+    "liquid",
+    "showreel",
+    "motion-design",
+    "made-in-code",
+    "sizzle",
+    "fluid"
+  ],
+  "pick": {
+    "topics": [
+      "tech",
+      "business"
+    ],
+    "feel": [
+      "bold",
+      "cinematic"
+    ],
+    "host": "none",
+    "india": false,
+    "hi": "AI और टेक शोकेस, प्रोडक्ट लॉन्च और शोरील"
+  },
+  "hiName": "लिक्विड मोशन",
+  "match": [
+    "showreel",
+    "motion graphics showcase",
+    "code made",
+    "hud",
+    "tech showreel"
+  ]
+}

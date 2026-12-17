@@ -1,0 +1,22 @@
+/* Chalkboard: dusty chalk on a green-black slate. Install Kalam / Patrick Hand for true chalk handwriting. */
+:root {
+  --bg: #1F2B24; --ink: #F3F1E7; --ink2: rgba(243, 241, 231, .82); --muted: rgba(243, 241, 231, .5); --future: rgba(243, 241, 231, .2);
+  --accent: #F7E07A; --accent2: #F59AB5; --accent-ink: #1F2B24; --good: #A8E6A1; --bad: #F59AB5;
+  --font-display: 'Kalam', 'Patrick Hand', 'Nunito', sans-serif; --font-hand: 'Kalam', 'Patrick Hand', 'Nunito', sans-serif;
+  --tight: 0; --h-l: 108px; --h-m: 86px; --h-s: 66px;
+  --em-font: var(--font-display); --em-style: normal; --em-weight: 800; --em-color: #F7E07A;
+  --cap-font: 'Kalam', 'Nunito', sans-serif; --cap-weight: 800; --cap-size: 60px; --cap-ink: #F3F1E7; --cap-now: #F7E07A; --vig: 5, 10, 8;
+}
+.b-bg { background: radial-gradient(60% 35% at 30% 30%, rgba(255, 255, 255, .06), transparent 70%), radial-gradient(50% 30% at 75% 70%, rgba(255, 255, 255, .05), transparent 70%), radial-gradient(120% 90% at 50% 50%, #26352C, #1A241E 75%); }
+.b-title, .cb-chalk { font-family: var(--font-display); font-weight: 800; color: #F3F1E7; filter: url(#blz-chalk); line-height: 1.05; }
+.b-text .ac { color: #F59AB5; } .b-text u, .b-text u .w { background: none; }
+.b-cap { text-shadow: none; filter: url(#blz-chalk); }
+.cb-frame { width: 1080px; height: 1920px; border: 30px solid #7A5233; box-shadow: inset 0 0 0 4px #5C3D25, inset 0 0 60px rgba(0, 0, 0, .55); background: linear-gradient(90deg, rgba(122, 82, 51, 0) 0, rgba(122, 82, 51, 0) 100%); }
+.cb-ledge { width: 1080px; height: 60px; background: linear-gradient(180deg, #8A5E3B, #6B4429); box-shadow: 0 -6px 12px rgba(0, 0, 0, .35); }
+.cb-stick { width: 120px; height: 22px; border-radius: 5px; background: linear-gradient(180deg, #fff, #dcd8cb); box-shadow: 0 3px 4px rgba(0, 0, 0, .3); }
+.cb-smudge { border-radius: 50%; background: radial-gradient(closest-side, rgba(255, 255, 255, .07), transparent); }
+.cb-eq { display: flex; align-items: baseline; gap: 26px; white-space: nowrap; }
+.cb-term { font-family: var(--font-display); font-weight: 800; color: var(--c, #F3F1E7); filter: url(#blz-chalk); }
+.cb-eraser { width: 300px; height: 120px; border-radius: 14px; background: linear-gradient(180deg, #3D5A80 0 38%, #E9E4D6 38%); box-shadow: 0 16px 24px rgba(0, 0, 0, .5); }
+.cb-wipe { width: 1300px; height: 2200px; background: linear-gradient(90deg, transparent, rgba(220, 225, 220, .16) 30%, #1F2B24 60%); }
+.b-sketch .b-draw { filter: url(#blz-chalk); }

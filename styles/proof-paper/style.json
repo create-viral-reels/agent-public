@@ -1,0 +1,89 @@
+{
+  "id": "proof-paper",
+  "number": 22,
+  "name": "Proof Paper",
+  "look": "results on graph paper",
+  "tagline": "Results on graph paper: bold black type, orange marker boxes, red strikes and circles, taped polaroids and a views chart that grows. It looks like real evidence.",
+  "bestFor": "case studies, creator results, social proof, before/after, 'how I got X views', launches with numbers, testimonials",
+  "family": "editorial",
+  "palette": {
+    "paper": "#F5EFE3",
+    "ink": "#141414",
+    "orange": "#FF5A1F",
+    "red": "#E0301E",
+    "tape": "#F3D48A",
+    "white": "#FFFFFF"
+  },
+  "fonts": {
+    "display": "Inter 800",
+    "body": "Inter 500",
+    "mono": "JetBrains Mono",
+    "accent": "Instrument Serif italic"
+  },
+  "transition": {
+    "type": "stack",
+    "dur": 0.6
+  },
+  "layers": {
+    "paper": 0.22,
+    "vignette": 0.1
+  },
+  "captions": {
+    "mode": "chunk",
+    "max": 3,
+    "anim": "pop",
+    "y": 1420,
+    "punct": "minimal"
+  },
+  "motion": {
+    "ease": "pop",
+    "enter": "drop",
+    "text": "rise",
+    "beatsPerSecond": 1.4
+  },
+  "audio": {
+    "music": {
+      "mood": "upbeat",
+      "gainDb": -21
+    },
+    "voice": "confident creator, conversational and quick",
+    "sfx": [
+      "marker",
+      "pop",
+      "pageflip",
+      "stamp",
+      "riser",
+      "tick"
+    ]
+  },
+  "aliases": [
+    "proof",
+    "graph-paper",
+    "case-study",
+    "receipts",
+    "social-proof"
+  ],
+  "pick": {
+    "topics": [
+      "business",
+      "money",
+      "motivation"
+    ],
+    "feel": [
+      "handmade",
+      "bold"
+    ],
+    "host": "none",
+    "india": false,
+    "hi": "रिज़ल्ट, सबूत और पहले-बाद"
+  },
+  "hiName": "प्रूफ़ पेपर",
+  "match": [
+    "proof",
+    "graph paper",
+    "results",
+    "receipts",
+    "social proof",
+    "सबूत"
+  ]
+}

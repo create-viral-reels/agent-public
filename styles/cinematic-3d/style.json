@@ -1,0 +1,87 @@
+{
+    "id":  "cinematic-3d",
+    "number":  32,
+    "name":  "Cinematic 3D",
+    "look":  "gold 3D trailer",
+    "tagline":  "A movie-trailer look in real 3D: polished gold and metal objects with true reflections and glow, a dark stage, falling coins that bounce, heavy thuds, letterbox bars and a slow camera dolly.",
+    "bestFor":  "money and finance, investing, premium products, \u0027the secret to...\u0027, big claims and reveals, crypto-free wealth education, trailers and launches",
+    "family":  "3d",
+    "palette":  {
+                    "black":  "#050505",
+                    "gold":  "#F2C14E",
+                    "amber":  "#FFB547",
+                    "steel":  "#9FB8FF",
+                    "ivory":  "#F5F0E6"
+                },
+    "fonts":  {
+                  "display":  "Playfair Display 600",
+                  "label":  "Inter 600 (wide caps)"
+              },
+    "transition":  {
+                       "type":  "dip",
+                       "dur":  0.6
+                   },
+    "layers":  {
+                   "grain":  0.07,
+                   "vignette":  0.5
+               },
+    "captions":  {
+                     "mode":  "chunk",
+                     "max":  3,
+                     "anim":  "blur",
+                     "y":  1420,
+                     "punct":  "minimal"
+                 },
+    "motion":  {
+                   "ease":  "glide",
+                   "enter":  "blur",
+                   "text":  "blur",
+                   "beatsPerSecond":  0.9
+               },
+    "audio":  {
+                  "music":  {
+                                "mood":  "cinematic",
+                                "gainDb":  -19
+                            },
+                  "voice":  "deep trailer narrator; slow and weighty",
+                  "sfx":  [
+                              "impact",
+                              "thump",
+                              "coin",
+                              "riser",
+                              "whoosh",
+                              "shutter"
+                          ]
+              },
+    "render":  {
+                   "needs":  "webgl"
+               },
+    "aliases":  [
+                    "cinematic",
+                    "gold",
+                    "trailer",
+                    "movie",
+                    "luxury-3d"
+                ],
+    "pick":  {
+                 "topics":  [
+                                "money",
+                                "business",
+                                "story"
+                            ],
+                 "feel":  [
+                              "cinematic"
+                          ],
+                 "host":  "none",
+                 "india":  false,
+                 "hi":  "पैसा, निवेश और बड़े खुलासे"
+             },
+    "hiName":  "सिनेमैटिक 3D",
+    "match":  [
+                  "gold 3d",
+                  "gold bars",
+                  "falling coins",
+                  "movie trailer 3d",
+                  "cinematic"
+              ]
+}

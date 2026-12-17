@@ -1,0 +1,27 @@
+/* Cut-Paper Land: layered paper hills, a smiling sun, little houses and hand-cut paper signs. */
+:root {
+  --bg: #F3EBDD; --bg2: #EADFCB; --ink: #2E2A24; --ink2: #5A5248; --muted: #8C8273; --future: rgba(46, 42, 36, .25);
+  --accent: #E8553F; --accent2: #3FA796; --accent-ink: #FFFFFF; --accent-soft: rgba(232, 85, 63, .12);
+  --good: #3FA796; --bad: #E8553F;
+  --card: #FFFDF8; --card-ink: #2E2A24; --card-line: rgba(46, 42, 36, .08); --card2: #FFF8EC;
+  --radius: 10px; --shadow: 0 10px 0 rgba(46, 42, 36, .12);
+  --tight: -0.02em; --h-l: 84px; --h-m: 64px;
+  --em-font: 'Nunito', sans-serif; --em-style: normal; --em-weight: 900; --em-color: #E8553F;
+  --cap-font: 'Nunito', sans-serif; --cap-weight: 900; --cap-size: 54px; --cap-ink: #2E2A24; --cap-now: #E8553F; --cap-bg: #FFFDF8;
+}
+.b-bg { background: radial-gradient(80% 50% at 50% 30%, #F8F2E7, transparent 70%), #F3EBDD; }
+.b-cap { border-radius: 8px; padding: .12em .45em; box-shadow: 0 8px 0 rgba(46, 42, 36, .12); transform: rotate(-1deg); }
+.cp2-layer { position: absolute; left: 0; top: 0; width: 1080px; height: 1920px; pointer-events: none; }
+.cp2-layer svg { position: absolute; left: 0; top: 0; overflow: visible; }
+.cp2-shadow { filter: drop-shadow(0 -10px 0 rgba(46, 42, 36, .10)) drop-shadow(0 14px 10px rgba(46, 42, 36, .14)); }
+.cp2-sign { position: relative; display: inline-block; padding: 26px 40px 28px; background: #FFFDF8; color: #2E2A24; font: 900 66px/1.08 'Nunito', sans-serif; letter-spacing: -0.01em; text-align: center; max-width: 900px;
+  clip-path: polygon(1% 4%, 22% 0%, 48% 3%, 76% 0%, 99% 3%, 100% 52%, 98% 97%, 70% 100%, 41% 97%, 14% 100%, 0% 96%, 2% 48%); filter: drop-shadow(0 10px 0 rgba(46, 42, 36, .14)); }
+.cp2-sign em { font-style: normal; color: #E8553F; }
+.cp2-sign.red { background: #E8553F; color: #fff; } .cp2-sign.red em { color: #FFE9A3; }
+.cp2-sign.teal { background: #3FA796; color: #fff; } .cp2-sign.teal em { color: #FFE9A3; }
+.cp2-sign.small { font-size: 44px; padding: 18px 28px 20px; }
+.cp2-badge { position: relative; border-radius: 50%; display: grid; place-items: center; color: #fff; filter: drop-shadow(0 10px 0 rgba(46, 42, 36, .14)); }
+.cp2-badge::before { content: ''; position: absolute; inset: 9%; border-radius: 50%; border: 5px dashed rgba(255, 255, 255, .55); }
+.cp2-tag { display: inline-flex; align-items: center; gap: 12px; padding: 14px 24px; background: #FFFDF8; color: #2E2A24; font: 900 40px 'Nunito'; filter: drop-shadow(0 8px 0 rgba(46, 42, 36, .12));
+  clip-path: polygon(8% 0, 100% 0, 100% 100%, 8% 100%, 0 50%); padding-left: 44px; }
+.cp2-num { font: 900 180px/1 'Nunito', sans-serif; color: #E8553F; -webkit-text-stroke: 14px #FFFBF2; paint-order: stroke fill; filter: drop-shadow(0 10px 0 rgba(46, 42, 36, .14)); font-variant-numeric: tabular-nums; }

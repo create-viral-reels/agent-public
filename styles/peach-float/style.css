@@ -1,0 +1,30 @@
+/* Peach Float: peach gradient + dot grid, floating cards, coral highlight boxes, pixel critter. */
+:root {
+  --bg: #F5E3D7; --ink: #1D1D1D; --ink2: #3D3735; --muted: #9A8478; --future: rgba(29, 29, 29, .25);
+  --accent: #E2603F; --accent2: #F4A47E; --accent-ink: #FFFFFF; --accent-soft: rgba(226, 96, 63, .12);
+  --card: #FFFBF8; --card-ink: #1D1D1D; --card-line: rgba(120, 70, 40, .08); --card2: #FBF1EA;
+  --dark: #2B2B2B; --dark2: #353434; --dark-ink: #F4EFEA; --dark-line: rgba(255, 255, 255, .07);
+  --em-font: 'Instrument Serif', serif; --em-style: italic; --em-weight: 400; --em-color: #E2603F;
+  --tight: -0.05em; --h-xl: 136px; --h-l: 104px; --h-m: 82px; --h-s: 60px;
+  --radius: 34px; --shadow: 0 40px 70px -34px rgba(150, 80, 50, .38), 0 12px 24px -14px rgba(150, 80, 50, .22);
+  --cap-font: 'Inter', sans-serif; --cap-weight: 800; --cap-size: 56px; --cap-ink: #1D1D1D; --cap-now: #1D1D1D;
+}
+.b-bg { background: radial-gradient(circle, rgba(160, 100, 70, .16) 1.6px, transparent 2.2px) 0 0 / 30px 30px, radial-gradient(60% 40% at 0% 0%, #F2D5C4, transparent 70%), radial-gradient(60% 45% at 100% 100%, #EEC6AE, transparent 70%), #F6E8DE; }
+.b-title { font-weight: 800; }
+.b-title em { font-size: 1.12em; letter-spacing: -0.02em; }
+.b-cap { text-shadow: none; }
+.b-cw.em, .b-cw[data-st="now"].em { background: #E2603F; color: #fff; padding: 0 .16em; border-radius: .12em; }
+.pf-eyebrow { display: inline-flex; align-items: center; gap: 12px; font-family: 'JetBrains Mono', monospace; font-weight: 700; font-size: 26px; letter-spacing: .26em; color: #E2603F; text-transform: uppercase; }
+.pf-eyebrow::before { content: ''; width: 14px; height: 14px; border-radius: 50%; background: #E2603F; }
+.pf-hl { align-self: center; display: inline-block; padding: 6px 22px 10px; border-radius: 14px; background: #E2603F; color: #fff; font-family: 'Inter'; font-weight: 800; font-size: 64px; letter-spacing: -0.03em; }
+.pf-chip { display: inline-flex; align-items: center; gap: 10px; height: 64px; padding: 0 24px; border-radius: 14px; background: #2B2B2B; color: #F4EFEA; font-family: 'JetBrains Mono', monospace; font-size: 28px; font-weight: 700; box-shadow: var(--shadow); }
+.pf-chip b { color: #F4A47E; font-weight: 700; }
+.pf-file { width: 190px; height: 230px; border-radius: 22px; background: #FFFBF8; box-shadow: var(--shadow); display: flex; flex-direction: column; justify-content: flex-end; padding: 26px; gap: 12px; }
+.pf-file i { height: 9px; border-radius: 5px; background: rgba(120, 70, 40, .14); } .pf-file span { font-family: 'JetBrains Mono'; font-weight: 700; font-size: 26px; color: #9A8478; }
+.pf-core { width: 220px; height: 220px; border-radius: 56px; background: linear-gradient(160deg, #FFFBF8, #FBEDE3); box-shadow: var(--shadow); display: grid; place-items: center; color: #E2603F; }
+.pf-link { width: 150px; height: 6px; border-radius: 3px; background: #E2603F; transform-origin: 0 50%; }
+.pf-stat { display: inline-flex; align-items: baseline; gap: 16px; padding: 26px 44px; border-radius: 30px; background: #FFFBF8; box-shadow: var(--shadow); }
+.pf-stat b { font-family: 'Inter'; font-weight: 800; font-size: 104px; letter-spacing: -0.05em; color: #1D1D1D; font-variant-numeric: tabular-nums; }
+.pf-stat em { font-family: 'Instrument Serif'; font-style: italic; font-size: 76px; color: #E2603F; }
+.pf-sound { display: inline-flex; align-items: center; gap: 8px; height: 58px; padding: 0 22px; border-radius: 999px; background: #2B2B2B; color: #F4EFEA; font-family: 'JetBrains Mono'; font-size: 26px; }
+.pf-pix { image-rendering: pixelated; }

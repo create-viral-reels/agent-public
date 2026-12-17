@@ -1,0 +1,83 @@
+{
+  "id": "iso-system",
+  "number": 16,
+  "name": "Iso System",
+  "look": "isometric system map",
+  "tagline": "A whole system in one frame: an isometric board where coloured blocks drop into place, connectors draw themselves and data dots flow between steps.",
+  "bestFor": "workflows and systems, funnels, tech stacks, 'how my business works', processes with 3-6 steps",
+  "family": "diagram",
+  "palette": {
+    "paper": "#F6F5F1",
+    "board": "#FFFFFF",
+    "ink": "#16181D",
+    "mint": "#7FD8BE",
+    "amber": "#F4B860",
+    "lilac": "#B9A6F2",
+    "sky": "#8EC5F2",
+    "coral": "#F28B82"
+  },
+  "fonts": {
+    "display": "Space Grotesk 700",
+    "labels": "JetBrains Mono"
+  },
+  "transition": {
+    "type": "zoom-in",
+    "dur": 0.5
+  },
+  "layers": {
+    "grain": 0.03
+  },
+  "captions": {
+    "mode": "chunk",
+    "max": 3,
+    "anim": "rise",
+    "y": 1420,
+    "punct": "minimal"
+  },
+  "motion": {
+    "ease": "pop",
+    "enter": "drop",
+    "text": "rise",
+    "beatsPerSecond": 1.1
+  },
+  "audio": {
+    "music": {
+      "mood": "bright-tech",
+      "gainDb": -20
+    },
+    "voice": "clear explainer, friendly, structured",
+    "sfx": [
+      "pop",
+      "tick",
+      "bubble",
+      "click"
+    ]
+  },
+  "aliases": [
+    "isometric",
+    "iso",
+    "infographic",
+    "system",
+    "flow"
+  ],
+  "pick": {
+    "topics": [
+      "tech",
+      "business",
+      "teach"
+    ],
+    "feel": [
+      "clean"
+    ],
+    "host": "none",
+    "india": false,
+    "hi": "सिस्टम, फ़नल और बिज़नेस प्रोसेस"
+  },
+  "hiName": "आइसो सिस्टम",
+  "match": [
+    "isometric",
+    "system map",
+    "workflow blocks",
+    "funnel"
+  ]
+}

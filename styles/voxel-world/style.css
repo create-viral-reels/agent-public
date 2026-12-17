@@ -1,0 +1,17 @@
+/* Voxel World: a cosy floating voxel island on a soft pastel sky. */
+:root {
+  --bg: #BFE6FF; --ink: #203047; --ink2: #3D4E66; --muted: #6D7F96; --future: rgba(32, 48, 71, .25);
+  --accent: #E4604E; --accent2: #F2A541; --accent-ink: #fff; --good: #4FAF5A; --bad: #E4604E;
+  --card: #FFFFFF; --card-ink: #203047;
+  --font-display: 'Nunito', 'Figtree', sans-serif; --tight: -0.02em; --h-l: 104px; --h-m: 82px;
+  --em-font: 'Nunito', sans-serif; --em-style: normal; --em-weight: 900; --em-color: #E4604E;
+  --cap-font: 'Nunito', sans-serif; --cap-weight: 900; --cap-size: 62px; --cap-ink: #203047; --cap-now: #E4604E;
+}
+.b-bg { background: linear-gradient(180deg, #8FD0FF 0%, #BFE6FF 38%, #FFE9D6 78%, #FFD7C2 100%); }
+.b-title { font-weight: 900; }
+.b-cap { text-shadow: 0 3px 0 rgba(255, 255, 255, .7); }
+.vx-label { display: inline-flex; align-items: center; gap: 10px; padding: 12px 22px; border-radius: 999px; background: #fff; color: #203047; font-family: 'Nunito'; font-weight: 800; font-size: 34px; white-space: nowrap;
+  box-shadow: 0 10px 22px -10px rgba(32, 48, 71, .45); position: relative; }
+.vx-label::after { content: ''; position: absolute; left: 50%; bottom: -10px; margin-left: -10px; border: 10px solid transparent; border-top-color: #fff; border-bottom: 0; }
+.vx-label i { width: 18px; height: 18px; border-radius: 50%; background: var(--c, #E4604E); }
+.vx-chip { display: inline-flex; align-items: center; gap: 12px; padding: 14px 26px; border-radius: 18px; background: rgba(255, 255, 255, .85); font-family: 'Nunito'; font-weight: 800; font-size: 34px; color: #203047; box-shadow: 0 10px 24px -14px rgba(32, 48, 71, .5); }

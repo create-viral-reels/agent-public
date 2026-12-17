@@ -1,0 +1,94 @@
+{
+  "id": "stadium-live",
+  "number": 46,
+  "name": "Stadium Live",
+  "look": "Cricket TV broadcast graphics",
+  "tagline": "An original live-cricket broadcast package: a night stadium under floodlights, a slanted scorebug with a blinking LIVE, player stat cards, SIX! and WICKET! stingers that slam in, a ball tracker down the pitch, wagon wheels, Manhattan and worm charts and a win predictor. Any topic becomes a live match.",
+  "bestFor": "cricket and every sport, match previews and reviews, player stats and records, fantasy tips, and any topic told as a contest: brand vs brand, savings vs inflation, exam prep as an innings, business results as a scorecard, elections and counting days, 'who wins' comparisons",
+  "family": "bold",
+  "palette": {
+    "navy": "#0A1230",
+    "blue": "#1E5BFF",
+    "lime": "#C6FF3D",
+    "coral": "#FF4D6D",
+    "gold": "#FFC530",
+    "field": "#1E7A3C",
+    "white": "#F4F7FF"
+  },
+  "fonts": {
+    "numbers": "Barlow Condensed 800 italic",
+    "stingers": "Anton",
+    "labels": "Inter 800"
+  },
+  "transition": {
+    "type": "stinger",
+    "dur": 0.5
+  },
+  "layers": {
+    "grain": 0.02,
+    "vignette": 0.3
+  },
+  "captions": {
+    "mode": "chunk",
+    "max": 3,
+    "anim": "pop",
+    "y": 1420,
+    "punct": "minimal",
+    "upper": true
+  },
+  "motion": {
+    "ease": "snap",
+    "enter": "skew-in",
+    "text": "rise",
+    "beatsPerSecond": 1.4
+  },
+  "audio": {
+    "music": {
+      "mood": "news",
+      "gainDb": -19
+    },
+    "voice": "energetic live commentator, fast and excited on the big moments (Hindi commentary works great)",
+    "sfx": [
+      "bat",
+      "crowd",
+      "stumps",
+      "impact",
+      "whoosh",
+      "swoosh"
+    ]
+  },
+  "pick": {
+    "topics": [
+      "news",
+      "story",
+      "business",
+      "motivation"
+    ],
+    "feel": [
+      "bold",
+      "cinematic"
+    ],
+    "host": "none",
+    "india": true,
+    "hi": "क्रिकेट टीवी ब्रॉडकास्ट: स्कोरबग, छक्का-विकेट, बॉल ट्रैकर, हर टॉपिक एक लाइव मैच"
+  },
+  "aliases": [
+    "cricket",
+    "stadium",
+    "sports",
+    "scoreboard",
+    "t20",
+    "match",
+    "live-score",
+    "broadcast"
+  ],
+  "hiName": "स्टेडियम लाइव",
+  "match": [
+    "cricket",
+    "match",
+    "scoreboard",
+    "stadium",
+    "commentary",
+    "क्रिकेट"
+  ]
+}

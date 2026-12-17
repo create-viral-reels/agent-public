@@ -1,0 +1,85 @@
+{
+  "id": "blueprint",
+  "number": 13,
+  "name": "Blueprint",
+  "look": "technical drawing",
+  "tagline": "Technical drawing on blueprint blue: a fine grid, white lines that draw themselves, dimension lines, callouts and a title block.",
+  "bestFor": "product breakdowns, 'how it's built', anatomy of anything, engineering and architecture, plans and strategies",
+  "family": "drawn",
+  "palette": {
+    "blue": "#0D3B8C",
+    "deep": "#082A66",
+    "line": "#FFFFFF",
+    "accent": "#FFD23F",
+    "grid": "rgba(255,255,255,0.08)"
+  },
+  "fonts": {
+    "display": "Space Grotesk 700",
+    "labels": "JetBrains Mono",
+    "body": "IBM Plex Mono"
+  },
+  "transition": {
+    "type": "wipe-right",
+    "dur": 0.6
+  },
+  "layers": {
+    "grain": 0.05,
+    "vignette": 0.35,
+    "vignetteColor": "3,15,45"
+  },
+  "captions": {
+    "mode": "chunk",
+    "max": 3,
+    "anim": "none",
+    "y": 1420,
+    "punct": "strip",
+    "upper": true
+  },
+  "motion": {
+    "ease": "in-out-cubic",
+    "enter": "draw",
+    "text": "type",
+    "beatsPerSecond": 1
+  },
+  "audio": {
+    "music": {
+      "mood": "tension",
+      "gainDb": -21
+    },
+    "voice": "engineer-calm, precise, curious",
+    "sfx": [
+      "marker",
+      "tick",
+      "click",
+      "type"
+    ]
+  },
+  "aliases": [
+    "blueprint",
+    "technical",
+    "schematic",
+    "engineering"
+  ],
+  "pick": {
+    "topics": [
+      "teach",
+      "tech",
+      "business"
+    ],
+    "feel": [
+      "clean",
+      "handmade"
+    ],
+    "host": "none",
+    "india": false,
+    "hi": "चीज़ें कैसे बनी हैं, प्लान और रणनीति"
+  },
+  "hiName": "ब्लूप्रिंट",
+  "match": [
+    "blueprint",
+    "technical drawing",
+    "engineering drawing",
+    "schematic",
+    "blue lines"
+  ]
+}

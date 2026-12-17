@@ -1,0 +1,87 @@
+/* Rose Line: glowing rose line-art on deep maroon, one serif line per beat. --c on an element = its line colour. */
+:root {
+  --bg: #140A0E; --ink: #F6ECE8; --ink2: rgba(246, 236, 232, .82); --muted: #9C8389; --future: rgba(246, 236, 232, .22);
+  --accent: #F0647A; --accent2: #F2A6AE; --accent-ink: #140A0E; --good: #8FB98A; --bad: #F0647A;
+  --card: rgba(42, 17, 24, .55); --card-ink: #F6ECE8; --card-line: rgba(242, 166, 174, .25);
+  --font-display: 'Instrument Serif', 'Playfair Display', serif; --tight: 0; --h-l: 110px; --h-m: 84px; --h-s: 64px;
+  --em-font: 'Instrument Serif', serif; --em-style: italic; --em-weight: 400; --em-color: #F2A6AE;
+  --cap-font: 'Instrument Serif', serif; --cap-weight: 400; --cap-size: 64px; --cap-ink: #F6ECE8; --cap-now: #F2A6AE; --vig: 6, 0, 3;
+  --rose: #F0647A; --blush: #F2A6AE;
+}
+.b-bg { background: radial-gradient(90% 60% at 50% 38%, #2A1118 0%, #1A0C11 55%, #0E0609 100%); }
+
+/* the serif line under each drawing */
+.rl-line { width: 940px; font-family: 'Instrument Serif', serif; font-size: 66px; line-height: 1.16; color: #F6ECE8; text-align: center; letter-spacing: .005em;
+  text-shadow: 0 2px 18px rgba(0, 0, 0, .55); }
+.rl-line em { font-style: italic; color: #F2A6AE; }
+.rl-line.small { font-size: 56px; }
+.rl-head { font-family: 'Instrument Serif', serif; font-size: 40px; color: rgba(246, 236, 232, .62); letter-spacing: .01em; white-space: nowrap; }
+.rl-num { font-family: 'Inter'; font-weight: 500; font-size: 30px; letter-spacing: .4em; padding-left: .4em; color: #F2A6AE; }
+.rl-label { font-family: 'Inter'; font-weight: 500; font-size: 30px; letter-spacing: .26em; padding-left: .26em; text-transform: uppercase; color: #F2D9DC; white-space: nowrap; }
+.rl-label.rose { color: #F2A6AE; }
+.rl-note { font-family: 'Instrument Serif', serif; font-style: italic; font-size: 38px; color: #F2D9DC; white-space: nowrap; }
+.rl-note b { font-style: normal; font-weight: 400; color: #F2A6AE; }
+
+/* line art: every shape draws on with --draw (pathLength = 1) and glows */
+.rl-art { --c: #F0647A; overflow: visible; color: color-mix(in srgb, var(--c) 55%, #ffffff);
+  filter: drop-shadow(0 0 2px color-mix(in srgb, var(--c) 70%, #fff)) drop-shadow(0 0 12px var(--c)) drop-shadow(0 0 30px color-mix(in srgb, var(--c) 55%, transparent)); }
+.rl-art :is(path, circle, ellipse, rect, line, polyline) { fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; stroke-width: var(--sw, 3.2); }
+.rl-art .thin { stroke-width: calc(var(--sw, 3.2) * .65); opacity: .75; }
+.rl-art .fill { fill: color-mix(in srgb, var(--c) 30%, transparent); }
+.rl-art .solid { fill: url(#rl-drop); stroke: none; }
+.rl-art.soft { --c: #F2A6AE; }
+.rl-art.dim { opacity: .35; filter: none; }
+
+/* cycle ring dots */
+.rl-dot { display: block; width: 14px; height: 14px; border-radius: 50%; background: rgba(246, 236, 232, .3); }
+.rl-dot.on { width: 22px; height: 22px; background: #F0647A; box-shadow: 0 0 10px #F0647A, 0 0 26px #F0647A; }
+
+/* speech bubble */
+.rl-bubble { position: relative; padding: 14px 30px 16px; border: 2.5px solid #F0647A; border-radius: 18px; background: rgba(60, 18, 28, .55);
+  font-family: 'Instrument Serif', serif; font-style: italic; font-size: 44px; color: #F2D9DC; white-space: nowrap;
+  box-shadow: 0 0 12px rgba(240, 100, 122, .55), inset 0 0 14px rgba(240, 100, 122, .25); }
+.rl-bubble::after { content: ''; position: absolute; left: var(--tail, 30%); bottom: -14px; width: 22px; height: 22px; background: #2A1018; border-right: 2.5px solid #F0647A; border-bottom: 2.5px solid #F0647A; transform: rotate(45deg); }
+
+/* comfort gauge: --v 0 (left, red) .. 1 (right, green) */
+.rl-gauge { position: relative; width: 190px; height: 120px; }
+.rl-gauge svg { position: absolute; inset: 0; overflow: visible; }
+.rl-gauge .needle { position: absolute; left: 93px; top: 30px; width: 4px; height: 70px; border-radius: 2px; background: #F6ECE8; transform-origin: 50% 100%;
+  transform: rotate(calc(-80deg + var(--v, .5) * 160deg)); box-shadow: 0 0 8px #fff; }
+.rl-gauge .hub { position: absolute; left: 85px; top: 92px; width: 20px; height: 20px; border-radius: 50%; background: #F6ECE8; }
+.rl-gauge .lab { position: absolute; left: 0; right: 0; top: 128px; text-align: center; font-family: 'Inter'; font-weight: 500; font-size: 26px; letter-spacing: .2em; color: #F2D9DC; }
+
+/* vertical meter: --fill 0..1 */
+.rl-meter { position: relative; width: 56px; height: 300px; border: 3px solid rgba(246, 236, 232, .5); border-radius: 30px; padding: 8px; }
+.rl-meter i { position: absolute; left: 8px; right: 8px; bottom: 8px; height: calc((100% - 16px) * var(--fill, .8)); border-radius: 20px; background: linear-gradient(#F0647A, #C23A52); box-shadow: 0 0 16px #F0647A; }
+
+/* horizontal day bar */
+.rl-bar { display: flex; gap: 6px; }
+.rl-bar i { display: block; width: 26px; height: 52px; border-radius: 6px; background: rgba(246, 236, 232, .14); }
+.rl-bar i.on { background: #F0647A; box-shadow: 0 0 10px #F0647A; }
+.rl-bar i.ov { background: rgba(242, 166, 174, .5); box-shadow: 0 0 16px rgba(242, 166, 174, .7); }
+.rl-chance { width: 640px; height: 10px; border-radius: 6px; background: rgba(246, 236, 232, .12); overflow: hidden; }
+.rl-chance i { display: block; height: 100%; width: calc(var(--fill, .12) * 100%); background: #F0647A; box-shadow: 0 0 10px #F0647A; }
+
+/* toggle: data-st="on" = yes (sage), default = no */
+.rl-toggle { display: flex; align-items: center; gap: 22px; font-family: 'Instrument Serif', serif; font-size: 40px; color: #F2D9DC; white-space: nowrap; }
+.rl-toggle .sw { position: relative; width: 120px; height: 62px; border-radius: 40px; border: 3px solid rgba(246, 236, 232, .7); background: rgba(246, 236, 232, .08); transition: none; }
+.rl-toggle .sw b { position: absolute; top: 6px; left: 7px; width: 44px; height: 44px; border-radius: 50%; background: #F6ECE8; }
+.rl-toggle[data-st="on"] .sw { background: #6E8F69; border-color: #8FB98A; box-shadow: 0 0 16px rgba(143, 185, 138, .6); }
+.rl-toggle[data-st="on"] .sw b { left: 63px; }
+.rl-toggle .no { display: inline; } .rl-toggle .yes { display: none; }
+.rl-toggle[data-st="on"] .no { display: none; } .rl-toggle[data-st="on"] .yes { display: inline; }
+
+/* checklist row */
+.rl-row { display: flex; align-items: center; gap: 30px; width: 760px; font-family: 'Instrument Serif', serif; font-size: 50px; color: #F6ECE8; }
+.rl-row .t { flex: 1; }
+.rl-row .box { width: 54px; height: 54px; border: 3px solid rgba(246, 236, 232, .7); border-radius: 10px; display: grid; place-items: center; }
+
+/* tag pill */
+.rl-pill { display: inline-flex; align-items: center; gap: 12px; padding: 10px 26px; border: 2.5px solid #F0647A; border-radius: 40px; font-family: 'Inter'; font-weight: 500; font-size: 26px; color: #F2D9DC; white-space: nowrap; box-shadow: 0 0 10px rgba(240, 100, 122, .5); }
+
+/* blurred myth word */
+.rl-myth { font-family: 'Instrument Serif', serif; font-style: italic; font-size: 52px; color: rgba(242, 166, 174, .7); white-space: nowrap; }
+
+/* end card */
+.rl-end { font-family: 'Instrument Serif', serif; font-size: 150px; line-height: .98; color: #F6ECE8; text-align: center; text-shadow: 0 0 30px rgba(240, 100, 122, .35); }
+.rl-rule { width: 120px; height: 2px; background: #F0647A; box-shadow: 0 0 10px #F0647A; }

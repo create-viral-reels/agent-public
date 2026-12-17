@@ -1,0 +1,89 @@
+{
+  "id": "block-steps",
+  "number": 41,
+  "name": "Block Steps",
+  "look": "block world + pixel steps",
+  "tagline": "A sunny block-built hillside in real 3D with a blocky guide who waves, walks and jumps in front of it, clean white app cards floating in the sky, chunky pixel numbers for each step, purple-pink pixel-confetti breaks and pixel-dissolve cuts.",
+  "bestFor": "step-by-step tutorials and setups, tool and app guides, 'how I made this' reels, gaming and creator tips, kids and teen education, challenges and level-ups, fun product explainers",
+  "family": "playful",
+  "palette": {
+    "sky": "#7EC8F5",
+    "grass": "#7BC86C",
+    "purple": "#6B5BFF",
+    "pink": "#FF5FA2",
+    "yellow": "#FFD43B",
+    "white": "#FFFFFF",
+    "ink": "#1E1B3A"
+  },
+  "fonts": {
+    "display": "Inter 800 (white with a soft shadow)",
+    "numbers": "pixel bitmap digits (built in)"
+  },
+  "transition": {
+    "type": "pixels",
+    "dur": 0.6
+  },
+  "layers": {
+    "grain": 0.015
+  },
+  "captions": {
+    "mode": "chunk",
+    "max": 3,
+    "anim": "pop",
+    "y": 1180,
+    "punct": "minimal",
+    "upper": false
+  },
+  "motion": {
+    "ease": "pop",
+    "enter": "pop",
+    "text": "pop",
+    "beatsPerSecond": 1.4
+  },
+  "audio": {
+    "music": {
+      "mood": "chip",
+      "gainDb": -22
+    },
+    "voice": "upbeat young creator, clear and quick",
+    "sfx": [
+      "pop",
+      "jump",
+      "coin",
+      "bubble",
+      "click",
+      "success"
+    ]
+  },
+  "pick": {
+    "topics": [
+      "tech",
+      "teach",
+      "business",
+      "motivation"
+    ],
+    "feel": [
+      "cartoon",
+      "retro"
+    ],
+    "host": "character",
+    "india": false,
+    "hi": "ब्लॉक वाली 3D दुनिया और पिक्सल स्टेप्स: ट्यूटोरियल, ऐप गाइड, गेमिंग और बच्चों के लिए"
+  },
+  "aliases": [
+    "blocks",
+    "voxel-steps",
+    "pixel-steps",
+    "block-world",
+    "game-guide",
+    "craft"
+  ],
+  "hiName": "ब्लॉक स्टेप्स",
+  "match": [
+    "blocks",
+    "block world",
+    "blocky character",
+    "game guide",
+    "pixel steps"
+  ]
+}

@@ -1,0 +1,36 @@
+/* Blizmatt Glass: warm black, one orange glow, frosted dark glass, Inter + Instrument Serif italic. */
+:root {
+  --bg: #0E0B09; --ink: #FFF4EC; --ink2: rgba(255, 244, 236, .82); --muted: #B49A8A; --future: rgba(255, 244, 236, .3);
+  --accent: #FF6A2A; --accent2: #FFB35C; --accent-ink: #FFFFFF; --accent-soft: rgba(255, 106, 42, .14);
+  --card: rgba(30, 22, 18, .55); --card-ink: #FFF4EC; --card-line: rgba(255, 230, 210, .1); --card2: rgba(255, 255, 255, .04);
+  --dark: rgba(20, 15, 12, .7); --dark2: rgba(255, 255, 255, .05); --dark-ink: #FFF4EC; --dark-line: rgba(255, 230, 210, .1);
+  --good: #4ADE80; --bad: #FF5A4E;
+  --em-font: 'Instrument Serif', serif; --em-style: italic; --em-weight: 400; --em-color: #FF8A4C;
+  --tight: -0.04em; --h-xl: 140px; --h-l: 106px; --h-m: 80px; --h-s: 60px;
+  --radius: 36px; --shadow: 0 50px 90px -40px rgba(0, 0, 0, .9), inset 0 1px 0 rgba(255, 240, 230, .12);
+  --cap-font: 'Inter', sans-serif; --cap-weight: 800; --cap-size: 56px; --cap-ink: #FFF4EC; --cap-now: #FF8A4C;
+}
+.b-bg { background: radial-gradient(70% 45% at 50% 105%, rgba(255, 106, 42, .38), transparent 70%), radial-gradient(50% 30% at 50% 0%, rgba(255, 140, 70, .1), transparent 70%), #0E0B09; }
+.b-title { font-weight: 800; }
+.b-title em { font-size: 1.08em; }
+.b-card.is-light, .b-card.is-glass, .bg-glass { background: linear-gradient(160deg, rgba(60, 42, 34, .55), rgba(24, 18, 15, .6)); color: #FFF4EC; border: 1.5px solid rgba(255, 220, 200, .12); backdrop-filter: blur(34px) saturate(1.3); box-shadow: var(--shadow); }
+.b-win.is-dark, .b-prompt.is-light, .b-prompt.is-dark { background: rgba(28, 21, 17, .7); color: #FFF4EC; border: 1.5px solid rgba(255, 220, 200, .1); backdrop-filter: blur(30px); }
+.b-prompt-ph, .b-win-title { color: rgba(255, 244, 236, .5); }
+.b-btn.is-accent { background: linear-gradient(180deg, #FF8240, #FF5E1A); box-shadow: 0 0 0 1px rgba(255, 200, 170, .3) inset, 0 26px 60px -16px rgba(255, 106, 42, .75); }
+.b-pill.is-light, .b-chip.is-light { background: rgba(255, 255, 255, .06); color: #FFF4EC; border: 1.5px solid rgba(255, 220, 200, .14); box-shadow: none; }
+.b-check-box { border-radius: 50%; } .b-check[data-st="done"] .b-check-box { background: #FF6A2A; border-color: #FF6A2A; }
+.b-price-was { color: rgba(255, 244, 236, .45); text-decoration-color: #FF5A4E; }
+.b-price-now { color: #FFF4EC; text-shadow: 0 0 40px rgba(255, 106, 42, .45); }
+.bg-orb { position: absolute; border-radius: 50%; filter: blur(30px); }
+.bg-mono { font-family: 'JetBrains Mono', monospace; font-size: 26px; letter-spacing: .22em; text-transform: uppercase; color: #FF8A4C; }
+.bg-layer { position: absolute; width: 560px; height: 360px; border-radius: 34px; display: flex; align-items: center; justify-content: center; gap: 18px; font-family: 'Inter'; font-weight: 700; font-size: 40px; color: #FFF4EC;
+  background: linear-gradient(160deg, rgba(70, 48, 38, .75), rgba(26, 19, 16, .85)); border: 1.5px solid rgba(255, 210, 180, .18); box-shadow: 0 30px 60px -20px rgba(0, 0, 0, .8), inset 0 1px 0 rgba(255, 240, 230, .14); }
+.bg-layer.hot { border-color: rgba(255, 140, 80, .7); box-shadow: 0 0 60px -10px rgba(255, 106, 42, .7), inset 0 1px 0 rgba(255, 240, 230, .2); }
+.bg-stack { position: relative; width: 560px; height: 360px; transform-style: preserve-3d; transform: rotateX(56deg) rotateZ(-38deg); }
+.bg-tag { display: inline-flex; align-items: center; gap: 12px; height: 60px; padding: 0 22px; border-radius: 999px; background: rgba(255, 255, 255, .06); border: 1.5px solid rgba(255, 210, 180, .16); font-family: 'Inter'; font-weight: 600; font-size: 28px; color: #FFF4EC; white-space: nowrap; }
+.bg-tag::before { content: ''; width: 12px; height: 12px; border-radius: 50%; background: #4ADE80; box-shadow: 0 0 12px #4ADE80; }
+.bg-receipt { width: 640px; padding: 46px 46px 56px; border-radius: 26px 26px 6px 6px; background: #FBF4EE; color: #241A14; font-family: 'Inter'; box-shadow: 0 50px 80px -30px rgba(0, 0, 0, .9);
+  -webkit-mask: radial-gradient(14px at 50% 100%, transparent 98%, #000) 0 0 / 36px 100% repeat-x; mask: linear-gradient(#000, #000); }
+.bg-receipt h5 { font-family: 'JetBrains Mono'; font-size: 22px; letter-spacing: .2em; color: #C24A18; margin-bottom: 18px; }
+.bg-receipt .row { display: flex; justify-content: space-between; padding: 14px 0; border-bottom: 2px dashed rgba(36, 26, 20, .14); font-size: 34px; font-weight: 600; }
+.bg-receipt .tot { display: flex; justify-content: space-between; padding-top: 20px; font-size: 54px; font-weight: 800; }

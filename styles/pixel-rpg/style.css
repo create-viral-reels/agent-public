@@ -1,0 +1,20 @@
+/* Pixel RPG: canvas pixel world, pixel fonts, HUD, RPG dialog box. */
+:root {
+  --bg: #25265E; --ink: #FFFFFF; --accent: #FFD447; --accent-ink: #25265E; --muted: #B9B2E8;
+  --font-display: 'Press Start 2P', 'VT323', monospace; --font-body: 'VT323', monospace; --font-pixel: 'Press Start 2P', 'VT323', monospace;
+  --em-font: inherit; --em-style: normal; --em-weight: 400; --em-color: #FFD447; --tight: 0;
+  --cap-font: 'Press Start 2P', 'VT323', monospace; --cap-weight: 400; --cap-size: 44px; --cap-ink: #FFFFFF; --cap-now: #FFD447;
+}
+.b-bg { background: #25265E; }
+.b-text { font-family: var(--font-pixel); letter-spacing: 0; line-height: 1.25; }
+.b-cap { text-shadow: 6px 6px 0 #1A1640; letter-spacing: .04em; }
+.px-canvas { image-rendering: pixelated; }
+.px-hud { width: 960px; display: flex; justify-content: space-between; align-items: flex-start; font-family: var(--font-pixel); color: #fff; text-shadow: 6px 6px 0 #1A1640; }
+.px-hud .day { font-size: 92px; line-height: .9; } .px-hud .lv { font-size: 40px; margin-top: 14px; color: #B9B2E8; }
+.px-hud .right { display: flex; flex-direction: column; align-items: flex-end; gap: 16px; font-size: 40px; }
+.px-hud .coins { color: #FFD447; }
+.px-title { font-family: var(--font-pixel); color: #FFD447; text-align: center; font-size: 96px; line-height: 1.1; text-shadow: 8px 8px 0 #A6402B, 14px 14px 0 #1A1640; }
+.px-dialog { width: 940px; padding: 34px 40px; background: #1A1640; border: 8px solid #FFFFFF; box-shadow: 0 0 0 8px #1A1640, 12px 12px 0 8px rgba(0, 0, 0, .35); font-family: var(--font-pixel); color: #fff; font-size: 40px; line-height: 1.45; }
+.px-dialog b { color: #FFD447; font-weight: 400; }
+.px-pop { font-family: var(--font-pixel); color: #FFD447; font-size: 40px; text-shadow: 5px 5px 0 #1A1640; }
+.px-tag { display: inline-block; padding: 16px 24px; background: #FFD447; color: #1A1640; font-family: var(--font-pixel); font-size: 34px; box-shadow: 8px 8px 0 #1A1640; }

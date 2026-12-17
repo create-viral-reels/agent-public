@@ -1,0 +1,30 @@
+/* Terminal Hacker: green phosphor CRT. --ph is the phosphor colour (switch to amber with reel.json accent). */
+:root {
+  --ph: #39FF7A; --ph-dim: #1F8A44;
+  --bg: #050806; --ink: #E8FFE9; --ink2: rgba(232, 255, 233, .8); --muted: #1F8A44; --future: rgba(57, 255, 122, .25);
+  --accent: var(--ph); --accent2: #FFB000; --accent-ink: #050806; --good: var(--ph); --bad: #FF4D4D;
+  --font-display: 'VT323', 'JetBrains Mono', monospace; --tight: 0; --h-xl: 210px; --h-l: 150px; --h-m: 110px;
+  --em-font: 'VT323', monospace; --em-style: normal; --em-weight: 400; --em-color: var(--ph);
+  --cap-font: 'JetBrains Mono', monospace; --cap-weight: 700; --cap-size: 50px; --cap-ink: #E8FFE9; --cap-now: var(--ph); --vig: 0, 0, 0;
+}
+.b-bg { background: radial-gradient(90% 60% at 50% 45%, #0B1A0F, #050806 70%); }
+.b-title { font-weight: 400; color: var(--ph); text-shadow: 0 0 8px var(--ph), 0 0 26px color-mix(in srgb, var(--ph) 50%, transparent); }
+.b-text em { text-shadow: 0 0 10px var(--ph); }
+.b-cap { text-shadow: 0 0 12px color-mix(in srgb, var(--ph) 60%, transparent); }
+.th-term { width: 960px; border-radius: 18px; overflow: hidden; background: rgba(4, 12, 6, .88); border: 2px solid color-mix(in srgb, var(--ph) 45%, transparent);
+  box-shadow: 0 0 0 1px rgba(57, 255, 122, .08), 0 0 60px color-mix(in srgb, var(--ph) 18%, transparent), 0 40px 80px -30px rgba(0, 0, 0, .9); font-family: 'JetBrains Mono'; }
+.th-bar { display: flex; align-items: center; gap: 12px; padding: 16px 22px; border-bottom: 1px solid color-mix(in srgb, var(--ph) 25%, transparent); font-size: 26px; color: var(--ph-dim); letter-spacing: .06em; }
+.th-bar i { width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--ph-dim); }
+.th-body { display: flex; flex-direction: column; gap: 10px; padding: 26px 30px 34px; min-height: 200px; }
+.th-line { font-size: 38px; line-height: 1.3; color: #CFFFD9; white-space: pre-wrap; text-shadow: 0 0 6px color-mix(in srgb, var(--ph) 55%, transparent); }
+.th-line.cmd { color: #fff; } .th-line.cmd::before { content: '$ '; color: var(--ph); }
+.th-line.ok { color: var(--ph); } .th-line.dim { color: var(--ph-dim); } .th-line.err { color: #FF4D4D; text-shadow: 0 0 8px rgba(255, 77, 77, .6); }
+.th-line.prog { color: var(--ph); }
+.th-caret { display: inline-block; width: .6em; height: 1.05em; vertical-align: -0.15em; background: var(--ph); box-shadow: 0 0 10px var(--ph); }
+.th-big { font-family: 'VT323'; font-size: 260px; line-height: .85; color: var(--ph); white-space: nowrap;
+  text-shadow: calc(var(--gx, 0) * 1px) 0 #FF2A6D, calc(var(--gx, 0) * -1px) 0 #2AF0FF, 0 0 12px var(--ph), 0 0 40px color-mix(in srgb, var(--ph) 55%, transparent); }
+.th-banner { display: inline-flex; flex-direction: column; align-items: center; gap: 6px; padding: 26px 46px; border: 4px double var(--ph); font-family: 'VT323'; color: var(--ph);
+  box-shadow: 0 0 24px color-mix(in srgb, var(--ph) 40%, transparent), inset 0 0 24px color-mix(in srgb, var(--ph) 25%, transparent); background: rgba(4, 16, 8, .8);
+  text-shadow: calc(var(--gx, 0) * 1px) 0 #FF2A6D, calc(var(--gx, 0) * -1px) 0 #2AF0FF, 0 0 10px var(--ph); }
+.th-banner b { font-weight: 400; font-size: 96px; line-height: 1; letter-spacing: .06em; white-space: nowrap; } .th-banner span { font-size: 40px; color: color-mix(in srgb, var(--ph) 70%, #fff); }
+.th-tag { font-family: 'JetBrains Mono'; font-weight: 700; font-size: 26px; letter-spacing: .2em; color: var(--ph); text-shadow: 0 0 10px var(--ph); white-space: nowrap; }

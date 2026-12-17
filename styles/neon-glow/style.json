@@ -1,0 +1,88 @@
+{
+  "id": "neon-glow",
+  "number": 30,
+  "name": "Neon Glow",
+  "look": "neon signs",
+  "tagline": "Night-time neon signs on a dark brick wall: words and line icons flicker on like real glass tubes in pink, cyan and gold, with a soft glow spilling onto the bricks.",
+  "bestFor": "nightlife, music, events, food and drinks, gaming, creators' personal brands, 'open 24/7' and always-on messages, quotes",
+  "family": "bold",
+  "palette": {
+    "wall": "#120A1E",
+    "pink": "#FF3EA5",
+    "cyan": "#3EF0FF",
+    "gold": "#FFD23E",
+    "green": "#3EFF8B",
+    "violet": "#A35CFF"
+  },
+  "fonts": {
+    "sign": "Nunito 800 (tube)",
+    "label": "JetBrains Mono"
+  },
+  "transition": {
+    "type": "dip",
+    "dur": 0.5
+  },
+  "layers": {
+    "grain": 0.05,
+    "vignette": 0.55
+  },
+  "captions": {
+    "mode": "chunk",
+    "max": 3,
+    "anim": "pop",
+    "y": 1420,
+    "punct": "minimal"
+  },
+  "motion": {
+    "ease": "soft",
+    "enter": "flicker",
+    "text": "fade",
+    "beatsPerSecond": 1.1
+  },
+  "audio": {
+    "music": {
+      "mood": "synthwave",
+      "gainDb": -20
+    },
+    "voice": "smooth late-night radio host",
+    "sfx": [
+      "glitch",
+      "click",
+      "chime",
+      "sparkle",
+      "whoosh-soft"
+    ]
+  },
+  "rules": [
+    "flicker a sign at most once; never flash the whole frame"
+  ],
+  "aliases": [
+    "neon",
+    "sign",
+    "night",
+    "glow",
+    "bar"
+  ],
+  "pick": {
+    "topics": [
+      "lifestyle",
+      "motivation",
+      "business"
+    ],
+    "feel": [
+      "bold",
+      "retro"
+    ],
+    "host": "none",
+    "india": false,
+    "hi": "म्यूज़िक, इवेंट, खाना और नाइटलाइफ़"
+  },
+  "hiName": "नियॉन ग्लो",
+  "match": [
+    "neon",
+    "neon sign",
+    "night",
+    "brick wall",
+    "नियॉन"
+  ]
+}

@@ -1,0 +1,20 @@
+/* Paper Pop-up: an open book in CSS 3D, paper layers that fold up, soft paper shadows. */
+:root {
+  --bg: #E9DFD0; --ink: #2B2420; --ink2: #4A3F36; --muted: #8E8072; --accent: #D9534F; --accent-ink: #fff;
+  --font-display: 'Fredoka', 'Nunito', sans-serif; --font-body: 'Nunito', sans-serif;
+  --em-font: inherit; --em-style: normal; --em-weight: 900; --em-color: #D9534F; --tight: -0.01em;
+  --cap-font: 'Nunito', sans-serif; --cap-weight: 900; --cap-size: 54px; --cap-ink: #2B2420; --cap-now: #D9534F;
+}
+.b-bg { background: radial-gradient(70% 45% at 50% 40%, #F4ECDF, #E9DFD0 60%, #D9CCB8); }
+.b-title { font-family: var(--font-display); font-weight: 900; }
+.b-cap { text-shadow: none; }
+.pp-world { position: absolute; left: 0; top: 0; width: 1080px; height: 1920px; perspective: 2200px; perspective-origin: 50% 30%; }
+.pp-book { position: absolute; left: 90px; top: 1330px; width: 900px; height: 360px; transform-style: preserve-3d; transform: rotateX(58deg); }
+.pp-page { position: absolute; top: 0; width: 450px; height: 360px; background: linear-gradient(90deg, #EDE3D1, #F8F2E6 30%); box-shadow: inset -10px 0 20px rgba(120, 90, 60, .15); }
+.pp-page.l { left: 0; border-radius: 16px 4px 4px 16px; } .pp-page.r { right: 0; border-radius: 4px 16px 16px 4px; background: linear-gradient(270deg, #EDE3D1, #F8F2E6 30%); }
+.pp-cover { position: absolute; left: -16px; right: -16px; top: -10px; bottom: -14px; border-radius: 20px; background: #B5463A; transform: translateZ(-8px); box-shadow: 0 30px 60px rgba(60, 30, 20, .5); }
+.pp-stage { position: absolute; left: 0; top: 0; width: 900px; height: 360px; transform-style: preserve-3d; }
+.pp-layer { position: absolute; left: 0; width: 900px; transform-origin: 50% 100%; transform-style: preserve-3d; filter: drop-shadow(0 18px 14px rgba(40, 30, 20, .28)); }
+.pp-layer svg { display: block; overflow: visible; }
+.pp-sign { padding: 22px 40px; border-radius: 14px; background: #F5EEDF; color: #2B2420; font-family: var(--font-display); font-weight: 900; font-size: 64px; letter-spacing: .02em; box-shadow: 0 14px 20px -8px rgba(40, 30, 20, .4); white-space: nowrap; }
+.pp-banner { padding: 26px 56px; background: #D9534F; color: #FFF5E8; font-family: var(--font-display); font-weight: 900; font-size: 60px; clip-path: polygon(0 0, 100% 0, 95% 50%, 100% 100%, 0 100%, 5% 50%); box-shadow: 0 16px 24px rgba(60, 30, 20, .35); white-space: nowrap; }

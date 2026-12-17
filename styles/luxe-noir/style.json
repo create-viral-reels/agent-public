@@ -1,0 +1,87 @@
+{
+  "id": "luxe-noir",
+  "number": 36,
+  "name": "Luxe Noir",
+  "look": "black & gold luxury",
+  "tagline": "Quiet luxury: deep black, champagne gold, thin elegant serif, wide-spaced capitals, gold foil that catches the light, a product in a soft spotlight with its reflection, and slow, confident reveals.",
+  "bestFor": "luxury and fashion, perfume and jewellery, real estate, hotels and restaurants, premium coaching, high-ticket offers, watches, cars",
+  "family": "premium",
+  "palette": {
+    "black": "#070707",
+    "charcoal": "#141414",
+    "gold": "#D4AF5F",
+    "champagne": "#F3E3B5",
+    "ivory": "#F5F1E8",
+    "smoke": "#8C8579"
+  },
+  "fonts": {
+    "display": "Instrument Serif",
+    "numbers": "Playfair Display 500",
+    "label": "Inter 500 (wide caps)"
+  },
+  "transition": {
+    "type": "fade",
+    "dur": 0.9
+  },
+  "layers": {
+    "grain": 0.05,
+    "vignette": 0.55
+  },
+  "captions": {
+    "mode": "chunk",
+    "max": 3,
+    "anim": "blur",
+    "y": 1420,
+    "punct": "minimal"
+  },
+  "motion": {
+    "ease": "silk",
+    "enter": "mask-up",
+    "text": "blur",
+    "beatsPerSecond": 0.7
+  },
+  "audio": {
+    "music": {
+      "mood": "luxe",
+      "gainDb": -20
+    },
+    "voice": "low, slow and assured; few words",
+    "sfx": [
+      "whoosh-soft",
+      "chime",
+      "sparkle"
+    ]
+  },
+  "rules": [
+    "no shakes, flashes, stamps or confetti",
+    "never more than 7 words on screen"
+  ],
+  "aliases": [
+    "luxury",
+    "noir",
+    "gold",
+    "premium-black",
+    "elegant"
+  ],
+  "pick": {
+    "topics": [
+      "business",
+      "lifestyle"
+    ],
+    "feel": [
+      "cinematic"
+    ],
+    "host": "none",
+    "india": false,
+    "hi": "लग्ज़री, फ़ैशन, ज्वेलरी और प्रीमियम ब्रांड"
+  },
+  "hiName": "लक्स नोयर",
+  "match": [
+    "luxury",
+    "black gold",
+    "premium",
+    "elegant",
+    "perfume",
+    "लक्ज़री"
+  ]
+}

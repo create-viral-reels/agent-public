@@ -1,0 +1,94 @@
+{
+  "id": "map-story",
+  "number": 44,
+  "name": "Map Story",
+  "look": "3D globe to India map explainer",
+  "tagline": "Geography as a story: a 3D globe turns and dives into India (always drawn with its official borders), states light up, pins drop on cities, planes fly routes, heat maps fill state by state, with clean headline and number cards.",
+  "bestFor": "anything with a 'where': state-by-state comparisons and rankings, travel and tourism, elections and results, exports and trade routes, startups and cities, history, monsoon and weather, migration, delivery networks, business expansion, 'places you must visit', India vs the world",
+  "family": "diagram",
+  "palette": {
+    "sea": "#BFDCEB",
+    "land": "#FBF7EF",
+    "india": "#FFF1DB",
+    "saffron": "#FF7A1A",
+    "ink": "#1D2433",
+    "night": "#0B1D3A"
+  },
+  "fonts": {
+    "headline": "Inter 800",
+    "labels": "Inter 800 with a white halo",
+    "numbers": "Inter 900 tabular"
+  },
+  "transition": {
+    "type": "fade",
+    "dur": 0.4
+  },
+  "layers": {
+    "grain": 0,
+    "vignette": 0.12
+  },
+  "captions": {
+    "mode": "chunk",
+    "max": 3,
+    "anim": "pop",
+    "y": 1420,
+    "punct": "minimal"
+  },
+  "motion": {
+    "ease": "swift",
+    "enter": "map-pop",
+    "text": "rise",
+    "beatsPerSecond": 1.1
+  },
+  "audio": {
+    "music": {
+      "mood": "bright-tech",
+      "gainDb": -21
+    },
+    "voice": "clear, curious explainer (x1.05)",
+    "sfx": [
+      "whoosh",
+      "pop",
+      "ding",
+      "swoosh",
+      "tick"
+    ]
+  },
+  "pick": {
+    "topics": [
+      "news",
+      "teach",
+      "business",
+      "lifestyle",
+      "story"
+    ],
+    "feel": [
+      "clean",
+      "cinematic"
+    ],
+    "host": "none",
+    "india": true,
+    "hi": "नक्शे पर कहानी: ग्लोब से भारत तक, राज्य, शहर, रूट और हीट मैप"
+  },
+  "aliases": [
+    "map",
+    "maps",
+    "globe",
+    "geography",
+    "india-map",
+    "states",
+    "travel-map",
+    "routes",
+    "naksha"
+  ],
+  "hiName": "मैप स्टोरी",
+  "match": [
+    "map",
+    "naksha",
+    "india map",
+    "globe",
+    "states",
+    "नक्शा",
+    "मैप"
+  ]
+}

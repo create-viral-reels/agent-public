@@ -1,0 +1,84 @@
+{
+  "id": "orange-editorial",
+  "number": 9,
+  "name": "Orange Editorial",
+  "look": "bold orange editorial",
+  "tagline": "Saturated orange, elegant serif headlines, crisp product UI and spring cuts.",
+  "bestFor": "process breakdowns, creator workflows, tool stacks, bold opinions",
+  "family": "editorial",
+  "palette": {
+    "orange": "#E8692A",
+    "obsidian": "#0D1117",
+    "cream": "#F6F4F0",
+    "ink": "#FFFFFF"
+  },
+  "fonts": {
+    "display": "Instrument Serif",
+    "body": "Inter",
+    "mono": "JetBrains Mono"
+  },
+  "transition": {
+    "type": "blur",
+    "dur": 0.3
+  },
+  "transitionEase": "swift",
+  "layers": {
+    "grain": 0.07,
+    "vignette": 0.22,
+    "vignetteColor": "90,30,0"
+  },
+  "captions": {
+    "mode": "chunk",
+    "max": 3,
+    "anim": "blur",
+    "word": "blur",
+    "y": 1420,
+    "punct": "minimal"
+  },
+  "motion": {
+    "ease": "swift",
+    "enter": "blur",
+    "text": "blur",
+    "dur": 0.3,
+    "beatsPerSecond": 1.1
+  },
+  "audio": {
+    "music": {
+      "mood": "warm-pulse",
+      "bpm": 98,
+      "gainDb": -19
+    },
+    "voice": "confident, warm, mid-pace narrator",
+    "sfx": [
+      "tick",
+      "pop",
+      "whoosh-soft",
+      "stamp"
+    ]
+  },
+  "aliases": [
+    "orange",
+    "bold-orange",
+    "serif-orange"
+  ],
+  "pick": {
+    "topics": [
+      "business",
+      "tech"
+    ],
+    "feel": [
+      "bold",
+      "clean"
+    ],
+    "host": "none",
+    "india": false,
+    "hi": "वर्कफ़्लो, टूल स्टैक और बोल्ड राय"
+  },
+  "hiName": "ऑरेंज एडिटोरियल",
+  "match": [
+    "orange",
+    "orange background",
+    "serif orange",
+    "नारंगी"
+  ]
+}
