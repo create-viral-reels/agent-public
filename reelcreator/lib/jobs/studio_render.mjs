@@ -17,7 +17,7 @@ import { runProcess, wrapperEnv, isExecutable } from '../env.mjs';
 import { runClaude, JobError } from '../claude.mjs';
 import { mask } from '../mask.mjs';
 import { cleanScript, cleanBrand, sanitizeTitle, finish } from './render.mjs';
-import { MAX_LEN_SEC, lenTimeoutMs } from './common.mjs';
+import { MAX_LEN_SEC, lenTimeoutMs, lenTimeoutSec } from './common.mjs';
 import { cleanKit, fetchKit, applyHostToReel, kitPrompt, MAX_KIT_CLIPS_USED } from './kit.mjs';
 import { cleanCustomStyle, ensureCustomStyle, CUSTOM_ID } from './custom_style.mjs';
 
@@ -165,6 +165,12 @@ export function studioPrompt(a, { voiced, blender = false, styleRel = null, kit 
   ].filter((l) => l !== '').join('\n');
 }
 
+/** The studio Claude step's timeoutSec: 30 min for a reel up to 60 s (Auto / 0 / missing too), then in proportion up
+ *  to 1 h (a 2-3 min reel); a Blender 3D template always 1 h. Never under the 30 min base. */
+export function studioTimeoutSec(lenSec, { blender = false } = {}) {
+  return blender ? 3600 : lenTimeoutSec(1800, lenSec, 3600);
+}
+
 async function studio(ctx, ws, args, { extra = {}, timeoutMs, label } = {}) {
   const { P } = ctx;
   const r = await runProcess(path.join(P.nodeDir, 'node'), [path.join(ws, 'studio', 'tools', 'studio.mjs'), ...args], {
@@ -259,7 +265,7 @@ export async function run(ctx) {
   // Claude writes the scenes from the template, and looks at them
   ctx.progress('compose', 'Claude is building the scenes from the template', 10);
   // a 3D template: Claude also writes, previews and draft-renders the Blender shots, so it gets the longer limit
-  const spec = { preset: 'studio', model: a.model, prompt: studioPrompt(a, { voiced, blender, styleRel, kit: kitPrompt(kit, a.style, { footage }) }), system: STUDIO_SYSTEM, timeoutSec: blender ? 3600 : Math.min(3600, lenTimeoutMs(1800, a.lenSec) / 1000) };   // 3 min reel: 1 h
+  const spec = { preset: 'studio', model: a.model, prompt: studioPrompt(a, { voiced, blender, styleRel, kit: kitPrompt(kit, a.style, { footage }) }), system: STUDIO_SYSTEM, timeoutSec: studioTimeoutSec(a.lenSec, { blender }) };
   const r = await runClaude(spec, {
     P, jobDir: ws, env: ctx.studioExtra, signal: ctx.signal, onSpawn: ctx.onSpawn, authCheck: ctx.authCheck,
     onLog: (kind, text) => log(kind === 'tool' ? 'tool' : 'claude', String(text).split(ws).join('<ws>')),

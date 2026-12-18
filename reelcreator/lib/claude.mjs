@@ -15,6 +15,10 @@ export const MAX_TIMEOUT_SEC = 600;
 // template: Claude writes a whole new template folder from a built-in one and renders its demo stills (template_create)
 export const MAX_TIMEOUT_SEC_BY = { studio: 3600, template: 2700 };
 export const DEFAULT_TIMEOUT_SEC = { ask: 300, inspire: 360, research: 300, repair: 120, studio: 1800, template: 2400 };
+// Safe floors: a spec never runs Claude for less than this (a unit slip once gave the studio step 1.8 s).
+// studio is agent-made (studio_render.mjs), so its base 30 min is the floor; every other preset gets MIN_TIMEOUT_SEC.
+export const MIN_TIMEOUT_SEC = 30;
+export const MIN_TIMEOUT_SEC_BY = { studio: 1800 };
 export const STYLE_ID_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
 // Only these environment values reach a studio / template Claude run (and through it the studio commands it runs).
 const PASS_ENV = ['STUDIO_EXTRA_STYLES'];
@@ -49,7 +53,7 @@ export function sanitizeSpec(spec, defaults = {}) {
   out.prompt = s.prompt;
   out.system = typeof s.system === 'string' ? s.system.slice(0, 50_000) : (out.preset === 'ask' ? ASK_SYSTEM : '');
   const t = Number.isFinite(+s.timeoutSec) && +s.timeoutSec > 0 ? +s.timeoutSec : DEFAULT_TIMEOUT_SEC[out.preset];
-  out.timeoutSec = Math.min(MAX_TIMEOUT_SEC_BY[out.preset] ?? MAX_TIMEOUT_SEC, t);
+  out.timeoutSec = Math.min(MAX_TIMEOUT_SEC_BY[out.preset] ?? MAX_TIMEOUT_SEC, Math.max(MIN_TIMEOUT_SEC_BY[out.preset] ?? MIN_TIMEOUT_SEC, t));
   out.frames = s.frames === true;
   if (out.preset === 'template') {   // the one style folder Claude may write (the agent sets it from the job, never Claude)
     if (typeof s.styleId !== 'string' || !STYLE_ID_RE.test(s.styleId)) throw new JobError('invalid_request', 'template: styleId is missing');

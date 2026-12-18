@@ -10,7 +10,7 @@ import { overall, makeArgs, sanitizeTitle, themeArgs, previewArgs, cleanBrand, c
 import { extractUrl, loginCommand } from '../lib/login.mjs';
 import { capsHash } from '../lib/caps.mjs';
 import { makeEnv } from './helpers.mjs';
-import { lenTimeoutMs, MAX_LEN_SEC } from '../lib/jobs/common.mjs';
+import { lenTimeoutMs, lenTimeoutSec, lenForTimeout, MAX_LEN_SEC } from '../lib/jobs/common.mjs';
 
 test('mask: bridge shapes, sk-ant, Bearer, rc_at_ and exact values', () => {
   _resetForTests();
@@ -176,4 +176,24 @@ test('lenTimeoutMs: up to 60 s the base timeout, a 3 min reel gets 3x', () => {
   assert.equal(lenTimeoutMs(30 * 60_000, 90), 45 * 60_000);
   assert.equal(lenTimeoutMs(30 * 60_000, 180), 90 * 60_000);
   assert.equal(lenTimeoutMs(10 * 60_000, undefined), 10 * 60_000);
+});
+
+test('timeouts for Auto and every length: 0, "auto", missing, 15, 60, 180', () => {
+  const base = 30 * 60_000;
+  for (const lenSec of [0, 'auto', undefined, null, '', 'x', -1, NaN]) {
+    assert.equal(lenForTimeout(lenSec), 30, `lenSec ${String(lenSec)}`);
+    assert.equal(lenTimeoutMs(base, lenSec), base);
+    assert.equal(lenTimeoutMs(10 * 60_000, lenSec), 10 * 60_000);
+    assert.equal(lenTimeoutSec(1800, lenSec), 1800);
+  }
+  assert.equal(lenTimeoutMs(base, 15), base);
+  assert.equal(lenTimeoutMs(base, 60), base);
+  assert.equal(lenTimeoutMs(base, 180), 3 * base);
+  assert.equal(lenTimeoutMs(base, '90'), 1.5 * base);   // a numeric string counts
+  assert.equal(lenTimeoutMs(base, 100000), 3 * base);   // never more than the longest reel
+  assert.equal(lenTimeoutSec(1800, 15), 1800);
+  assert.equal(lenTimeoutSec(1800, 60), 1800);
+  assert.equal(lenTimeoutSec(1800, 180), 5400);
+  assert.equal(lenTimeoutSec(1800, 180, 3600), 3600);
+  assert.ok(lenTimeoutSec(1800, 0) >= 1800 && lenTimeoutSec(1800, 'auto') >= 1800);
 });

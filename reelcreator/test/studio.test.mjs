@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { studioArgs, isStudioStyle, studioPrompt, studioDir, STUDIO_SYSTEM } from '../lib/jobs/studio_render.mjs';
+import { studioArgs, isStudioStyle, studioPrompt, studioDir, STUDIO_SYSTEM, studioTimeoutSec } from '../lib/jobs/studio_render.mjs';
 import { buildArgs, sanitizeSpec } from '../lib/claude.mjs';
 import { engineInfo } from '../lib/caps.mjs';
 
@@ -144,4 +144,20 @@ test('engineInfo: lists CVR Studio styles with playwright, Blender ones only whe
     fs.rmSync(withPw, { recursive: true, force: true });
     fs.rmSync(noPw, { recursive: true, force: true });
   }
+});
+
+test('studio Claude timeout: never under 30 min; Auto / 0 / missing / "auto" get the base; 3 min gets 1 h', () => {
+  for (const lenSec of [0, 'auto', undefined, null, '', NaN, -5, 15, 30, 60]) {
+    assert.equal(studioTimeoutSec(lenSec), 1800, `lenSec ${String(lenSec)}`);
+    assert.equal(sanitizeSpec({ preset: 'studio', prompt: 'p', timeoutSec: studioTimeoutSec(lenSec) }).timeoutSec, 1800);
+  }
+  assert.equal(studioTimeoutSec(90), 2700);
+  assert.equal(studioTimeoutSec(120), 3600);
+  assert.equal(studioTimeoutSec(180), 3600);   // capped at the studio preset's 1 h
+  assert.equal(studioTimeoutSec(9999), 3600);
+  for (const lenSec of [0, 'auto', undefined, 15, 60, 180]) assert.equal(studioTimeoutSec(lenSec, { blender: true }), 3600);
+  // the floor: a too-short studio spec (the old 1.8 s unit slip) still gets the 30 min base
+  assert.equal(sanitizeSpec({ preset: 'studio', prompt: 'p', timeoutSec: 1.8 }).timeoutSec, 1800);
+  assert.equal(sanitizeSpec({ preset: 'ask', prompt: 'p', timeoutSec: 1.8 }).timeoutSec, 30);
+  assert.equal(sanitizeSpec({ preset: 'ask', prompt: 'p', timeoutSec: 60 }).timeoutSec, 60);
 });

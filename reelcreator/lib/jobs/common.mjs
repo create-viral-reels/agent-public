@@ -57,9 +57,20 @@ export async function claudeLoop(ctx, spec, { preset, onRetry, onProgress, noWeb
 
 /** The longest reel (3 min). The API validates lenSec 15..180; the agent accepts 10..MAX_LEN_SEC. */
 export const MAX_LEN_SEC = 180;
+/** The reel length to scale timeouts with: a whole 1..MAX_LEN_SEC number of seconds; Auto (0, "auto"), missing
+ *  or anything else counts as the default 30 s (so it gets the base timeout, never less). */
+export function lenForTimeout(lenSec) {
+  const n = typeof lenSec === 'number' || (typeof lenSec === 'string' && lenSec.trim() !== '') ? +lenSec : NaN;
+  return Number.isFinite(n) && n > 0 ? Math.min(n, MAX_LEN_SEC) : 30;
+}
 /** A render step timeout that grows with the reel: `baseMs` for a reel up to 60 s, then in proportion
- *  (a 3-minute reel gets 3x). `baseMs` is the configured timeout (RC_RENDER_TIMEOUT_MS) or a step's own. */
+ *  (a 3-minute reel gets 3x). `baseMs` is the configured timeout (RC_RENDER_TIMEOUT_MS) or a step's own.
+ *  Never less than `baseMs`. */
 export function lenTimeoutMs(baseMs, lenSec) {
-  const n = Number.isFinite(+lenSec) && +lenSec > 0 ? +lenSec : 30;
-  return Math.round(baseMs * Math.max(1, n / 60));
+  return Math.round(baseMs * Math.max(1, lenForTimeout(lenSec) / 60));
+}
+/** The same in seconds (a Claude spec's timeoutSec). `baseSec` is SECONDS: never pass it through lenTimeoutMs
+ *  and divide by 1000 (that gave the studio Claude step 1.8 s: "Claude took longer than 1 minutes"). */
+export function lenTimeoutSec(baseSec, lenSec, maxSec = Infinity) {
+  return Math.min(maxSec, Math.max(baseSec, Math.round(baseSec * Math.max(1, lenForTimeout(lenSec) / 60))));
 }
