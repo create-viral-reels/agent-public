@@ -21,6 +21,7 @@ import { makeReelFiles } from '../encode.mjs';
 import { MAX_LEN_SEC, lenTimeoutMs, lenTimeoutSec } from './common.mjs';
 import { cleanKit, fetchKit, applyHostToReel, kitPrompt, missingCharacters, BRAND_GUIDE, MAX_KIT_CLIPS_USED } from './kit.mjs';
 import { cleanCustomStyle, ensureCustomStyle, CUSTOM_ID } from './custom_style.mjs';
+import { cleanVisuals, visualsPrompt, fromStudioScan, evaluate, fixPrompt, summary as presenceSummary } from './presence.mjs';
 
 const STYLE_ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const LANGS = { hinglish: 'hinglish', hi: 'hi', en: 'en' };
@@ -268,7 +269,8 @@ export async function run(ctx) {
   // Claude writes the scenes from the template, and looks at them
   ctx.progress('compose', 'Claude is building the scenes from the template', 10);
   // a 3D template: Claude also writes, previews and draft-renders the Blender shots, so it gets the longer limit
-  const kitText = kitPrompt(kit, a.style, { footage, theme: a.theme });
+  const visuals = cleanVisuals(d.visuals);   // what the reel shows (Brand kit "What your reels show")
+  const kitText = kitPrompt(kit, a.style, { footage, theme: a.theme }) + visualsPrompt(visuals, BRAND_GUIDE);
   const spec = { preset: 'studio', model: a.model, prompt: studioPrompt(a, { voiced, blender, styleRel, kit: kitText }), system: STUDIO_SYSTEM, timeoutSec: studioTimeoutSec(a.lenSec, { blender }) };
   const claudeOpts = {
     P, jobDir: ws, env: ctx.studioExtra, signal: ctx.signal, onSpawn: ctx.onSpawn, authCheck: ctx.authCheck,
@@ -298,6 +300,8 @@ export async function run(ctx) {
     if (missing.length) log('warn', `Kit: the reel still does not show ${missing.map((c) => c.name).join(', ')}`);
   }
   if (kit && (kit.characters || []).length) log('info', `Kit: ${kit.characters.length - missing.length} of ${kit.characters.length} story character(s) in the scenes`);
+  // how often the characters show (kit.presence): scan, ONE fix call on a failure, scan again. Never fatal.
+  const presenceCheck = await checkPresence(ctx, ws, proj, kit, { spec, claudeOpts, log });
 
   // 3D: every shot again in HD (Claude rendered drafts), then the polish check (logged, never fatal)
   if (blender && !a.draft) {
@@ -332,7 +336,8 @@ export async function run(ctx) {
   const enc = await makeReelFiles(ctx, path.join(dir, 'render.mp4'), dir);   // video.mp4 (Instagram) + preview.mp4 (panel)
   fs.rmSync(path.join(dir, 'render.mp4'), { force: true });
   const meta = { durationSec: await probeDuration(P, path.join(dir, 'video.mp4')), sizeBytes: enc.videoBytes,
-    ...(enc.previewBytes ? { previewBytes: enc.previewBytes } : {}), width: 1080, height: 1920 };
+    ...(enc.previewBytes ? { previewBytes: enc.previewBytes } : {}), width: 1080, height: 1920,
+    ...(presenceCheck ? { presenceCheck } : {}) };
   fs.writeFileSync(path.join(dir, 'result.json'), JSON.stringify(meta), { mode: 0o600 });
   log('result', `Rendered ${meta.durationSec != null ? `${meta.durationSec} s, ` : ''}${(meta.sizeBytes / 1048576).toFixed(1)} MB (${st.name})`);
   fs.rmSync(ws, { recursive: true, force: true });
@@ -343,6 +348,43 @@ export async function run(ctx) {
 export function sceneSources(proj) {
   const dir = path.join(proj, 'scenes');
   try { return fs.readdirSync(dir).filter((f) => /\.(m?js|css|html)$/.test(f)).map((f) => fs.readFileSync(path.join(dir, f), 'utf8')); } catch { return []; }
+}
+
+/** The pose files of each kit character: [{key, name, files}]. */
+const presenceChars = (kit) => ((kit && kit.characters) || []).map((c) => ({ key: c.key, name: c.name, files: [...new Set(Object.values(c.poses))] }));
+
+/** Scan the composed reel (studio presence) and evaluate it. */
+export async function scanPresence(ctx, ws, kit) {
+  const chars = presenceChars(kit);
+  const r = await studio(ctx, ws, ['presence', `videos/${NAME}`, '--files', chars.flatMap((c) => c.files).join(',')], { timeoutMs: 5 * 60_000, label: 'presence' });
+  const scan = JSON.parse(String(r.stdout || '').trim().split('\n').filter((l) => l.startsWith('{')).pop() || 'null');
+  if (!scan || !Array.isArray(scan.samples)) throw new Error('no scan');
+  return evaluate(fromStudioScan(scan, chars), kit.presence, chars);
+}
+
+/** The character presence check of a studio reel: null when the level is none, there is no presence or no character. */
+export async function checkPresence(ctx, ws, proj, kit, { spec, claudeOpts, log }) {
+  const p = kit && kit.presence;
+  if (!p || p.level === 'none' || !(kit.characters || []).length) return null;
+  let check;
+  try { check = await scanPresence(ctx, ws, kit); }
+  catch (e) { if (e.type === 'canceled') throw e; log('warn', `Characters: the presence check could not run (${e.message})`); return null; }
+  log(check.ok ? 'info' : 'warn', presenceSummary(check));
+  if (check.ok) return check;
+  ctx.progress('compose', 'Claude is fixing how often the characters show', 52);
+  try {
+    const fix = await runClaude({ ...spec, prompt: fixPrompt(check, p, presenceChars(kit), { project: `videos/${NAME}`, guide: BRAND_GUIDE }), timeoutSec: Math.min(spec.timeoutSec, 900) }, claudeOpts);
+    ctx.claudeUsage = addUsage(ctx.claudeUsage, fix.usage);
+  } catch (e) {
+    if (e.type === 'canceled') throw e;
+    if (e.usage) ctx.claudeUsage = addUsage(ctx.claudeUsage, e.usage);
+    log('warn', `Characters: the fix failed: ${e.message}`);
+    return check;
+  }
+  try { check = { ...(await scanPresence(ctx, ws, kit)), fixed: true }; }
+  catch (e) { if (e.type === 'canceled') throw e; return { ...check, fixed: true }; }
+  log(check.ok ? 'info' : 'warn', `${presenceSummary(check)} (after one fix)`);
+  return check;
 }
 
 /** The one follow-up request when the scenes leave out story characters (missingCharacters in kit.mjs). */

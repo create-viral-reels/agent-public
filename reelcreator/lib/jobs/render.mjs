@@ -311,7 +311,7 @@ export async function finish(ctx, meta) {
     .map(([kind, name, contentType]) => ({ name, kind, path: path.join(dir, name), contentType }));
   await ctx.upload(files);
   await ctx.complete({ durationSec: m.durationSec, sizeBytes: m.sizeBytes, ...(m.previewBytes ? { previewBytes: m.previewBytes } : {}),
-    width: m.width, height: m.height, ...(m.check ? { check: m.check } : {}) });
+    width: m.width, height: m.height, ...(m.check ? { check: m.check } : {}), ...(m.presenceCheck ? { presenceCheck: m.presenceCheck } : {}) });
   await keepJobCopy(ctx, files);   // the Mac's reel library (lib/library.mjs); never fails the job
   ctx.removeWorkDir();
 }

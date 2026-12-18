@@ -18,6 +18,7 @@
 //              → `hyperframes render` offline (progress from its @hf-progress lines) → video.mp4 + cover.jpg
 // motion_preview: the same render of a composition the server built around one motion item (4 s, 1080×1920)
 //              → preview.mp4 (kind video) + preview.jpg (kind cover); check findings only warn (data.checkStrict false).
+import { cleanPresence, fromHtml, evaluate, summary as presenceSummary } from './presence.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { Readable } from 'node:stream';
@@ -268,6 +269,8 @@ async function renderComposition(ctx, { videoName, coverName, coverKind = 'cover
     audioDur = (await probeMedia(P, path.join(proj, 'assets', audioName), ctx.signal)).durationSec;
   }
   const idx = path.join(proj, 'index.html');
+  const presenceCheck = hfPresence(d.kit, fs.readFileSync(idx, 'utf8'));   // report only (data.kit.presence)
+  if (presenceCheck) say(ctx, presenceCheck.ok ? 'info' : 'warn', presenceSummary(presenceCheck));
   fs.writeFileSync(idx, prepareIndex(fs.readFileSync(idx, 'utf8'), { fontCss: fontFaceCss(fonts), audioName, audioDur }), { mode: 0o600 });
   say(ctx, 'info', `HyperFrames ${label}: ${files.length} file${files.length === 1 ? '' : 's'}, ${W}×${H} @ ${fps} fps`
     + `${audioName ? `, voice-over ${audioDur ?? '?'} s` : ''}${fonts.length ? `, fonts ${[...new Set(fonts.map((f) => f.family))].join('/')}` : ''}`);
@@ -333,7 +336,7 @@ async function renderComposition(ctx, { videoName, coverName, coverKind = 'cover
   if (cv.code !== 0) say(ctx, 'warn', 'ffmpeg could not take the cover still');
   fs.rmSync(proj, { recursive: true, force: true });
   const meta = { mode: 'render', durationSec: info.durationSec, sizeBytes: fs.statSync(video).size, width: info.width, height: info.height,
-    hasAudio: info.hasAudio, warnings: chk.warnings.length, ...(enc && enc.previewBytes ? { previewBytes: enc.previewBytes } : {}),
+    hasAudio: info.hasAudio, warnings: chk.warnings.length, ...(presenceCheck ? { presenceCheck } : {}), ...(enc && enc.previewBytes ? { previewBytes: enc.previewBytes } : {}),
     files: [[videoName, 'video', 'video/mp4'], ...(enc && enc.preview ? [[enc.preview, 'preview', 'video/mp4']] : []), [coverName, coverKind, 'image/jpeg']] };
   if (info.width !== W || info.height !== H) say(ctx, 'warn', `HyperFrames rendered ${info.width}×${info.height}, expected ${W}×${H}`);
   fs.writeFileSync(path.join(dir, 'result.json'), JSON.stringify(meta), { mode: 0o600 });
@@ -352,6 +355,19 @@ async function checkFailed(ctx, chk, proc) {
 }
 
 /** Upload phase (also resumes a job left in `uploading`). */
+/** The presence check of a composition (data.kit {characters:[{key, name, files}], presence}), or null. Never throws. */
+export function hfPresence(kit, html) {
+  try {
+    const p = cleanPresence(kit && kit.presence);
+    const chars = (Array.isArray(kit && kit.characters) ? kit.characters : []).slice(0, 12)
+      .filter((c) => c && typeof c.name === 'string' && Array.isArray(c.files))
+      .map((c) => ({ key: String(c.key || ''), name: c.name.slice(0, 60), files: c.files.filter((f) => typeof f === 'string' && f).slice(0, 12) }));
+    if (!p || p.level === 'none' || !chars.length) return null;
+    const found = fromHtml(html, chars);
+    return found.scenes.length ? evaluate(found, p, chars) : null;
+  } catch { return null; }
+}
+
 export async function finish(ctx, meta) {
   const { dir } = ctx;
   const m = meta || JSON.parse(fs.readFileSync(path.join(dir, 'result.json'), 'utf8'));

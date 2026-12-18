@@ -8,6 +8,7 @@
 // Claude prompt gets a kit section (host look for the narrator templates, the file list for ui.img).
 // kit_draw (lib/jobs/kit_draw.mjs) uses cleanHost too.
 import fs from 'node:fs';
+import { cleanPresence, presencePrompt } from './presence.mjs';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
@@ -90,6 +91,8 @@ export function cleanKit(k) {
   const out = { host, files };
   if (characters.length) out.characters = characters;
   if (fonts.length) out.fonts = fonts;
+  const presence = cleanPresence(k.presence);   // how often the characters show (presence.mjs)
+  if (presence) out.presence = presence;
   return out;
 }
 
@@ -246,6 +249,7 @@ export function kitPrompt(kit, style, { footage = [], theme = null } = {}) {
     L.push('  Use the pose that fits the beat (each image is named by the action it shows). One character leads a scene. Never redraw these characters yourself, never stretch, recolour or crop them, and put no text on them.');
     L.push('  After you, the agent checks that the scene code names a pose file of each character above.');
   }
+  if (kit && kit.presence && (chars.length || kit.presence.level === 'none')) L.push(...presencePrompt(kit.presence, chars));
   const charFiles = new Set(chars.flatMap((c) => Object.values(c.poses)));
   const line = (f) => `  ${f.rel || `assets/kit/${f.file}`} (${f.kind})${f.note ? ` — "${f.note.replace(/"/g, "'")}"` : ''}`;
   const pics = files.filter((f) => f.kind !== 'clip' && f.kind !== 'font' && !charFiles.has(f.file));
