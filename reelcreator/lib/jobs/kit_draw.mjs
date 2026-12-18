@@ -7,6 +7,7 @@
 //                 replies {render:{svg, width, height}} (sanitized) | {claude} (another pass) | {fail}
 //                 → `studio draw svg` 1024x1024 PNG
 //   background  → the same, 1080x1920 PNG, cover-fit
+//   character   → the same as a prop (one pose of a story character: data {key, pose}), 1024x1024 PNG
 // Then: upload kit.png (file kind kit_image) → POST /complete {what, width, height, sizeBytes, sha256}.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -18,8 +19,8 @@ import { cleanHost } from './kit.mjs';
 import { studioDir, studioEnv } from './studio_render.mjs';
 import { sha256File } from './custom_style.mjs';
 
-export const WHATS = ['host', 'prop', 'background'];
-export const SIZES = { host: [1024, 1024], prop: [1024, 1024], background: [1080, 1920] };
+export const WHATS = ['host', 'prop', 'background', 'character'];
+export const SIZES = { host: [1024, 1024], prop: [1024, 1024], background: [1080, 1920], character: [1024, 1024] };
 export const MAX_SVG = 2 * 1024 * 1024;
 const TOOLLESS = ['ask', 'repair'];
 /** The SVG out of a server reply: {render: {svg}} (jobs/handlers/kit_draw.py) or {svg}. */
@@ -28,7 +29,7 @@ const replySvg = (r) => (r && r.render && typeof r.render.svg === 'string' ? r.r
 /** Lease data → {what, host} checked. */
 export function drawArgs(d) {
   const bad = (m) => new JobError('invalid_request', m, { retryable: false });
-  if (!WHATS.includes(d.what)) throw bad('what must be host, prop or background');
+  if (!WHATS.includes(d.what)) throw bad('what must be host, prop, background or character');
   return { what: d.what, host: d.what === 'host' ? (cleanHost(d.host, 'host') || {}) : null };
 }
 

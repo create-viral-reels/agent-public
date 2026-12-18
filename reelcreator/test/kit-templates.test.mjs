@@ -48,7 +48,7 @@ test('cleanKit / cleanHost: checked values only', () => {
   bad({ files: [{ name: 'x', kind: 'photo', url: 'https://s', ext: 'exe' }] });
   bad({ files: [{ name: 'x', kind: 'clip', url: 'https://s', ext: 'png' }] });
   bad({ files: [{ name: 'x', kind: 'photo', url: 'file:///etc/passwd', ext: 'png' }] });
-  bad({ files: Array.from({ length: 61 }, (_, i) => ({ name: `f${i}`, url: 'https://s', ext: 'png' })) });
+  bad({ files: Array.from({ length: 81 }, (_, i) => ({ name: `f${i}`, url: 'https://s', ext: 'png' })) });
   bad({ host: { skin: 'red' } });
   bad({ host: { hairStyle: 'mohawk' } });
   bad([]);
@@ -243,6 +243,27 @@ function fakeCtx(E, data, { replies = {} } = {}) {
     },
   };
 }
+
+test('story characters: cleanKit keeps poses whose file is in the kit, kitPrompt lists them for ui.img', () => {
+  const f = (name) => ({ name, kind: 'character', url: `https://s/${name}`, ext: 'png' });
+  const kit = cleanKit({ host: null, files: [f('char-hanuman-standing'), f('char-hanuman-thinking'), { name: 'diya', kind: 'prop', url: 'https://s/d', ext: 'png' }],
+    characters: [
+      { key: 'hanuman', name: 'Hanuman', look: 'orange-red fur; golden crown; gada', poses: { standing: 'char-hanuman-standing.png', thinking: 'char-hanuman-thinking.png', pointing: 'char-hanuman-pointing.png' } },
+      { key: 'shiv', name: 'Shiv', look: '', poses: { standing: 'not-in-kit.png' } },   // no file → left out
+    ] });
+  assert.deepEqual(kit.characters, [{ key: 'hanuman', name: 'Hanuman', look: 'orange-red fur; golden crown; gada', poses: { standing: 'char-hanuman-standing.png', thinking: 'char-hanuman-thinking.png' } }]);
+  for (const x of kit.files) x.rel = `assets/kit/${x.file}`;
+  const p = kitPrompt(kit, 'aurora-glass');
+  assert.match(p, /Characters: Hanuman \(orange-red fur; golden crown; gada\) — images: standing: assets\/kit\/char-hanuman-standing\.png, thinking: assets\/kit\/char-hanuman-thinking\.png; show them with ui\.img in the scenes where they act\./);
+  assert.match(p, /assets\/kit\/diya\.png \(prop\)/);
+  assert.equal((p.match(/char-hanuman-standing\.png/g) || []).length, 1);   // not listed again under Images
+  assert.equal(cleanKit({ files: [f('a')] }).characters, undefined);
+  assert.throws(() => cleanKit({ files: [f('a')], characters: 'x' }), (e) => e.type === 'invalid_request');
+  assert.throws(() => cleanKit({ files: [f('a')], characters: [{ poses: {} }] }), (e) => e.type === 'invalid_request');
+  // kit_draw draws a character pose like a prop: one SVG, 1024x1024
+  assert.deepEqual(drawArgs({ what: 'character', key: 'hanuman', pose: 'standing' }), { what: 'character', host: null });
+  assert.deepEqual(drawCommand('character', { svgFile: 'k.svg', out: 'k.png' }), ['draw', 'svg', 'k.svg', '--out', 'k.png', '--size', '1024x1024']);
+});
 
 test('kit_draw: registered like other jobs, checked input, engine command lines', () => {
   assert.equal(typeof HANDLERS.kit_draw.run, 'function');

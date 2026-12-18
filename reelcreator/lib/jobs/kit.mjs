@@ -1,5 +1,7 @@
 // The project kit (docs/KIT-AND-TEMPLATES-PLAN.md in the SaaS repo, "Studio renders use the kit"): a studio render
-// lease may carry data.kit = {host:{skin,hair,hairStyle,top,top2,glasses,beard,lips}|null, files:[{name, kind, url, ext}]}.
+// lease may carry data.kit = {host:{skin,hair,hairStyle,top,top2,glasses,beard,lips}|null, files:[{name, kind, url, ext}],
+// characters?:[{key, name, look, poses:{standing|pointing|thinking: "<file name>"}}]} (story characters, IDEA-WIZARD-PLAN.md
+// "Server contract: characters": each pose file is one of the files).
 // The files are presigned GET links to the server's own storage. They land in <proj>/assets/kit/<name>.<ext>; the
 // Claude prompt gets a kit section (host look for the narrator templates, the file list for ui.img).
 // kit_draw (lib/jobs/kit_draw.mjs) uses cleanHost too.
@@ -9,7 +11,9 @@ import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { JobError } from '../claude.mjs';
 
-export const MAX_KIT_FILES = 60;
+export const MAX_KIT_FILES = 80;
+export const MAX_KIT_CHARACTERS = 6;
+export const POSES = ['standing', 'pointing', 'thinking'];
 export const MAX_KIT_IMAGE = 5 * 1024 * 1024;
 export const MAX_KIT_CLIP = 50 * 1024 * 1024;
 export const MAX_KIT_CLIPS_USED = 3;     // clips the agent turns into footage before Claude (first 15 s each)
@@ -73,7 +77,31 @@ export function cleanKit(k) {
     const note = typeof f.note === 'string' ? f.note.replace(/[\r\n]+/g, ' ').trim().slice(0, 200) : '';
     files.push({ name: f.name, kind, url: f.url, ext: ext === 'jpeg' ? 'jpg' : ext, file, note });
   }
-  return host || files.length ? { host, files } : null;
+  const characters = cleanCharacters(k.characters, seen);
+  if (!host && !files.length) return null;
+  return characters.length ? { host, files, characters } : { host, files };
+}
+
+/** data.kit.characters → [{key, name, look, poses:{pose: file}}]: only poses whose file is in the kit files. */
+function cleanCharacters(list, files) {
+  if (list == null) return [];
+  if (!Array.isArray(list)) throw bad('kit.characters must be a list');
+  const out = [];
+  for (const [i, c] of list.slice(0, MAX_KIT_CHARACTERS).entries()) {
+    const w = `kit.characters[${i}]`;
+    if (!c || typeof c !== 'object' || Array.isArray(c)) throw bad(`${w} must be an object`);
+    const name = typeof c.name === 'string' ? c.name.replace(/[\r\n"]+/g, ' ').trim().slice(0, 60) : '';
+    if (!name) throw bad(`${w}.name is missing`);
+    const poses = {};
+    for (const p of POSES) {
+      const f = c.poses && typeof c.poses === 'object' ? c.poses[p] : null;
+      if (typeof f === 'string' && files.has(f)) poses[p] = f;
+    }
+    if (!Object.keys(poses).length) continue;
+    const look = typeof c.look === 'string' ? c.look.replace(/[\r\n]+/g, ' ').trim().slice(0, 300) : '';
+    out.push({ key: typeof c.key === 'string' ? c.key.slice(0, 40) : '', name, look, poses });
+  }
+  return out;
 }
 
 /** Download one kit file to dir/<file> (size-capped). Returns the path. */
@@ -139,12 +167,19 @@ export function kitPrompt(kit, style, { footage = [] } = {}) {
     L.push(how ? `  This template uses the shared narrator: ${how}. Keep the template's poses and placement.`
       : '  This template does not use the shared narrator: ignore the host look unless the template draws a narrator() character.');
   }
-  const imgs = kit.files.filter((f) => f.kind !== 'clip');
+  const charFiles = new Set((kit.characters || []).flatMap((c) => Object.values(c.poses)));
+  const imgs = kit.files.filter((f) => f.kind !== 'clip' && !charFiles.has(f.file));
   if (imgs.length) {
     L.push('- Images (paths from the project folder; show them with ui.img(\'<path>\', {w, h, fit}) or an <img src>):');
     for (const f of imgs) L.push(`  ${f.rel} (${f.kind})${f.note ? ` — "${f.note.replace(/"/g, "'")}"` : ''}`);
     L.push('  Logos are the creator\'s own: a small logo on the end card is fine. Photos and props are theirs: use the ones that fit the script.');
   }
+  for (const c of kit.characters || []) {
+    if (c === (kit.characters || [])[0]) L.push('- Story characters (drawn for this project, transparent PNGs; the same character in every pose):');
+    const paths = POSES.filter((p) => c.poses[p]).map((p) => `${p}: assets/kit/${c.poses[p]}`).join(', ');
+    L.push(`  Characters: ${c.name}${c.look ? ` (${c.look.replace(/"/g, "'")})` : ''} — images: ${paths}; show them with ui.img in the scenes where they act.`);
+  }
+  if ((kit.characters || []).length) L.push('  Use the pose that fits the beat (standing to introduce, pointing when the character explains, thinking for a question or a doubt). Never redraw these characters yourself and never change their look.');
   if (footage.length) L.push(`- Video clips added as footage (import { footage } from '/studio/engine/footage.js'; footage(s, '<name>', {...})): ${footage.join(', ')}.`);
   L.push("- Use no real brand logos or real people, except the creator's own logo and the creator's own photos in this kit.");
   return L.join('\n');
