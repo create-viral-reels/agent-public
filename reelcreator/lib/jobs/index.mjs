@@ -45,6 +45,10 @@ const ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 class Canceled extends Error {}
 
+// The agent stopped or restarted during the job: the server puts it back in the queue without using an attempt
+// (an older server treats it as an ordinary retryable failure).
+export const INTERRUPTED = 'interrupted';
+
 export class Runner {
   /** deps: {db, api, outbox, P, t, onClaudeStatus(st), refreshClaude(), onSlotFreed()} */
   constructor(deps) {
@@ -92,6 +96,10 @@ export class Runner {
     // leaseUntil: unix seconds (W2 vectors) or an ISO string; stored as ms
     const lu = typeof job.leaseUntil === 'number' ? job.leaseUntil * 1000 : (job.leaseUntil ? Date.parse(job.leaseUntil) || null : null);
     this.db.insertJob({ id, type, data, attempt: job.attempt, leaseUntil: lu, workDir: dir });
+    if (this.stopping) {   // the lease reached a stopping agent: give it back at once
+      this.postFail(id, new JobError(INTERRUPTED, 'The Mac app stopped before the job started.', { retryable: true }));
+      return;
+    }
     if (!slot || !HANDLERS[type]) {
       this.postFail(id, new JobError('invalid_request', `This agent cannot run ${String(type).slice(0, 20)} jobs.`, { retryable: false }));
       return;
@@ -377,11 +385,11 @@ export class Runner {
         continue;
       }
       if (j.pid && pidAlive(j.pid)) killTree(j.pid, 'SIGKILL');
-      this.postFail(j.id, new JobError('internal', 'agent restarted', { retryable: true }));
+      this.postFail(j.id, new JobError(INTERRUPTED, 'The Mac app restarted during the job.', { retryable: true }));
     }
   }
 
-  /** Shutdown: stop every job (children killed) and report them as retryable failures. */
+  /** Shutdown: stop every job (children killed) and give each back to the server (interrupted, no attempt used). */
   async stopAll(reason = 'agent stopped') {
     const entries = [...this.active.values()];
     for (const e of entries) { e.stopping = true; e.abort.abort(); }
@@ -389,8 +397,8 @@ export class Runner {
     for (const e of entries) {
       if (!e.leaseLost) this.flushLog(e, true);
       e.finished = true;
-      if (!e.leaseLost && !e.canceled) {
-        this.postFail(e.id, new JobError('internal', reason, { retryable: true }));
+      if (!e.leaseLost && !e.canceled && !e.released) {
+        this.postFail(e.id, new JobError(INTERRUPTED, reason, { retryable: true }));
       }
     }
   }

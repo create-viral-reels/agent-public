@@ -750,11 +750,14 @@ restart_serve_if_loaded() {
 # ---------------------------------------------------------------- reelcreator (SaaS Mac agent)
 rc_loaded() { launchctl print "gui/$(id -u)/$RC_LABEL" >/dev/null 2>&1; }
 
+# The agent stops leasing at once on SIGTERM and gives a running job up to 20 s (RC_STOP_GRACE_MS) to finish, then
+# gives it back to the server (no attempt used). launchd kills it after ExitTimeOut (RC_EXIT_TIMEOUT, 45 s): wait longer.
+RC_EXIT_TIMEOUT=45
 rc_unload() {
   rc_loaded || return 0
   launchctl bootout "gui/$(id -u)/$RC_LABEL" 2>/dev/null || true
   local i=0
-  while rc_loaded && [ $i -lt 30 ]; do sleep 0.5; i=$((i + 1)); done
+  while rc_loaded && [ $i -lt $(( (RC_EXIT_TIMEOUT + 10) * 2 )) ]; do sleep 0.5; i=$((i + 1)); done
 }
 
 # version_ge <a> <b>: a >= b for x.y.z
@@ -854,7 +857,7 @@ $workers
   <key>LimitLoadToSessionType</key><string>Aqua</string>
   <key>ProcessType</key><string>Standard</string>
   <key>ThrottleInterval</key><integer>10</integer>
-  <key>ExitTimeOut</key><integer>20</integer>
+  <key>ExitTimeOut</key><integer>$RC_EXIT_TIMEOUT</integer>
   <key>Umask</key><integer>63</integer>
   <key>StandardOutPath</key><string>$lo</string>
   <key>StandardErrorPath</key><string>$le</string>

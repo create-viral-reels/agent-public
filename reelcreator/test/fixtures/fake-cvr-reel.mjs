@@ -1,4 +1,4 @@
-// Fake `cvr-reel make …` for tests. FAKE_DIR/config.json: {render:{mode:'ok'|'hang'|'fail', videoBytes}}
+// Fake `cvr-reel make …` for tests. FAKE_DIR/config.json: {render:{mode:'ok'|'hang'|'fail', videoBytes, delayMs}}
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -25,6 +25,10 @@ if (cfg.mode === 'hang') {
   emit({ event: 'error', ok: false, error: 'style kit crashed (key sk_ABCDEFGH123live leaked?)' });
   process.exitCode = 1;
 } else {
+  if (cfg.delayMs) {   // a slow but good render (the stop grace-time test)
+    fs.writeFileSync(path.join(DIR, 'slow.started'), '1');
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, cfg.delayMs);
+  }
   const out = path.join(opt('--out'), 'out');
   fs.mkdirSync(out, { recursive: true });
   for (const [stage, pcts] of [['new', [100]], ['voice', [50, 100]], ['render', [10, 50, 100]], ['export', [100]]]) {

@@ -1,5 +1,6 @@
 // `reelcreator run`: hello, long-poll, commands, outbox, periodic status checks, clean shutdown.
 import fs from 'node:fs';
+import crypto from 'node:crypto';
 import { paths, tunables, nodeOk } from './config.mjs';
 import { Store } from './db.mjs';
 import { openKeystore, ACCOUNTS } from './keystore.mjs';
@@ -38,6 +39,8 @@ export class Agent {
     this.claude = null;
     this.exitCode = 0;
     this.sleepers = new Set();
+    this.bootId = crypto.randomUUID();   // new for each process: the server sees a restart (its jobs go back free)
+    this.serverVersion = undefined;      // the server's version from the last /hello reply (null: an old server)
   }
 
   sleep(ms) {
@@ -85,6 +88,7 @@ export class Agent {
     const { loggedIn, email, subscriptionType, checkedAt } = this.claude;
     return {
       ...this.caps,
+      bootId: this.bootId,
       claude: { loggedIn, email, subscriptionType, checkedAt },
       jobs: this.db.activeJobs().map((j) => ({ id: j.id, status: j.status })),
     };
@@ -96,9 +100,19 @@ export class Agent {
     const hash = capsHash(body);
     const data = await this.outbox.send('hello', '/hello', body);
     this.db.setSetting('last_hello_hash', hash);
+    this.serverVersion = data && typeof data.server === 'string' ? data.server : null;
     const cancel = Array.isArray(data && data.cancel) ? data.cancel.filter((x) => typeof x === 'string') : [];
     L.info('hello', { engine: body.engine.version, styles: body.styles.length, claude: body.claude.loggedIn, cancel: cancel.length });
     return cancel;
+  }
+
+  /** A poll reply's server version: a new server (a deploy) gets this Mac's capabilities at once. */
+  noteServerVersion(v) {
+    if (typeof v !== 'string' || !v || v === this.serverVersion || !this.started || this.stopped || this.helloAgain) return;
+    L.info('server version changed; sending hello', { from: this.serverVersion, to: v });
+    this.helloAgain = this.hello().then((c) => this.applyCancel(c))
+      .catch((e) => L.warn('hello failed', { error: e.message }))
+      .finally(() => { this.helloAgain = null; });
   }
 
   setClaude(st) {
@@ -184,12 +198,28 @@ export class Agent {
     return r || [];
   }
 
+  /** SIGTERM / SIGINT / server shutdown: lease no new job at once. A second signal skips the grace period. */
   stop(reason = 'stopped') {
-    if (this.stopped) return;
+    if (this.stopped) {
+      if (!this.forceStop) { this.forceStop = true; L.warn('second stop signal: giving the jobs back now'); }
+      for (const s of this.sleepers) s();
+      return;
+    }
     this.stopped = true;
     this.stopReason = reason;
+    if (this.runner) this.runner.stopping = true;
     this.stopCtl.abort();
     for (const s of this.sleepers) s();
+  }
+
+  /** Let running jobs finish for up to t.stopGraceMs (launchd ExitTimeOut must be longer). */
+  async graceWait() {
+    const busy = () => [...this.runner.active.values()].filter((e) => !e.released).length;
+    if (!busy()) return;
+    const end = Date.now() + (this.t.stopGraceMs ?? 20_000);
+    L.info('stopping: waiting for running jobs', { jobs: busy(), graceMs: this.t.stopGraceMs });
+    while (busy() && Date.now() < end && !this.forceStop) await this.sleep(Math.min(250, Math.max(1, end - Date.now())));
+    if (busy()) L.warn('stopping: giving running jobs back to the server', { jobs: busy() });
   }
 
   async finish() {
@@ -199,7 +229,9 @@ export class Agent {
         for (const e of this.runner.active.values()) { e.leaseLost = true; e.abort.abort(); }
         await Promise.all([...this.runner.active.values()].map((e) => this.runner.killChildren(e)));
       } else {
-        await this.runner.stopAll('The agent on this Mac stopped.');
+        this.runner.stopping = true;
+        await this.graceWait();
+        await this.runner.stopAll('The Mac app stopped during the job (an update or a restart).');
         await this.outbox.drain(3000);
       }
     }

@@ -19,6 +19,7 @@ export async function pollLoop(agent) {
       if (failures) L.info('poll recovered', { after: failures });
       failures = 0;
       agent.db.setSetting('last_poll_at', String(Date.now()));
+      agent.noteServerVersion?.(r.data && r.data.server);
       const cmds = Array.isArray(r.data.commands) ? r.data.commands : [];
       for (const cmd of cmds) {
         try { agent.handleCommand(cmd); } catch (e) { L.error('command failed', { type: cmd && cmd.type, error: e.message }); }

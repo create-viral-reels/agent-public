@@ -361,3 +361,69 @@ test('bad envelopes from the server are rejected (wrong aud)', async (t) => {
   assert.equal(S.job(id).status, 'leased', 'a lease in a foreign-audience envelope is ignored');
   S.st.envelopeHook = null;
 });
+
+// ── stop / restart: jobs go back to the server (interrupted, no attempt used); a new server gets /hello at once ──
+
+test('a new server version in a poll reply sends /hello again with the same boot id', async (t) => {
+  const { S, agentId } = await setup(t);
+  const a = S.st.agents.get(agentId);
+  const first = a.helloCount;
+  assert.match(a.hello.bootId, /^[0-9a-f-]{36}$/);
+  const boot = a.hello.bootId;
+  await sleep(700);   // some polls from an old server (no version): no extra hello
+  assert.equal(a.helloCount, first);
+  S.st.serverVersion = 'v2+abc';   // the deploy finished
+  await S.waitFor(() => a.helloCount > first, 5000, 'hello after the server version changed');
+  assert.equal(a.hello.bootId, boot);
+  const n = a.helloCount;
+  await sleep(1000);   // the same version again: no more hellos
+  assert.equal(a.helloCount, n);
+});
+
+test('stop (SIGTERM): no new lease; a job that cannot finish in the grace time goes back as interrupted', async (t) => {
+  const { E, S, agent, agentId, running } = await setup(t, { env: { env: { RC_STOP_GRACE_MS: '800' } } });
+  E.config({ render: { mode: 'hang' } });
+  const id = S.lease(agentId, { type: 'render', data: { style: 'headline-slam', scriptText: 'x', lenSec: 15 } });
+  const pidsFile = path.join(E.fakeDir, 'hang.pids');
+  await S.waitFor(() => fs.existsSync(pidsFile), 10_000, 'engine started');
+  const pids = JSON.parse(fs.readFileSync(pidsFile, 'utf8'));
+  const t0 = Date.now();
+  agent.stop('SIGTERM');
+  // a lease that reaches the stopping agent is given back at once, never started
+  const late = S.lease(agentId, { type: 'claude_ask', data: { prompt: 'hi' } });
+  agent.runner.lease({ id: late, type: 'claude_ask', attempt: 1, data: { prompt: 'hi' } });
+  await running;
+  const ms = Date.now() - t0;
+  assert.ok(ms >= 700 && ms < 8000, `${ms} ms`);
+  assert.ok(!pidAlive(pids.main) && !pidAlive(pids.child), 'processes gone');
+  assert.equal(S.job(id).fail.type, 'interrupted');
+  assert.equal(S.job(id).fail.retryable, true);
+  assert.equal(S.job(late).fail.type, 'interrupted');
+  assert.ok(!S.st.requests.some((r) => r.path.endsWith(`/jobs/${late}/start`)), 'the late lease never started');
+});
+
+test('stop (SIGTERM): a job that finishes in the grace time completes', async (t) => {
+  const { E, S, agent, agentId, running } = await setup(t, { env: { env: { RC_STOP_GRACE_MS: '15000' } } });
+  E.config({ render: { mode: 'ok', delayMs: 1500 } });
+  const id = S.lease(agentId, { type: 'render', data: { style: 'headline-slam', scriptText: 'x', lenSec: 15 } });
+  await S.waitFor(() => fs.existsSync(path.join(E.fakeDir, 'slow.started')), 10_000, 'engine started');
+  agent.stop('SIGTERM');
+  await running;
+  const j = S.job(id);
+  assert.equal(j.status, 'succeeded', JSON.stringify(j.fail));
+});
+
+test('stop (SIGTERM): a second signal skips the grace time', async (t) => {
+  const { E, S, agent, agentId, running } = await setup(t, { env: { env: { RC_STOP_GRACE_MS: '15000' } } });
+  E.config({ render: { mode: 'hang' } });
+  const id = S.lease(agentId, { type: 'render', data: { style: 'headline-slam', scriptText: 'x', lenSec: 15 } });
+  await S.waitFor(() => fs.existsSync(path.join(E.fakeDir, 'hang.pids')), 10_000, 'engine started');
+  const t0 = Date.now();
+  agent.stop('SIGTERM');
+  await sleep(300);
+  assert.ok(agent.runner.active.has(id), 'the job still runs in the grace time');
+  agent.stop('SIGTERM');
+  await running;
+  assert.ok(Date.now() - t0 < 8000);
+  assert.equal(S.job(id).fail.type, 'interrupted');
+});

@@ -21,6 +21,7 @@ export async function startFakeServer(opts = {}) {
     s3Puts: [],
     failRules: [],             // {match(req) -> bool, status, body, times}
     helloCancel: [],
+    serverVersion: opts.serverVersion ?? null,   // sent as data.server in /hello and /poll replies (null: an old server)
     autoApprove: opts.autoApprove ?? true,
     pollHoldMs: opts.pollHoldMs ?? 300,
     partSize: opts.partSize ?? 10 * 1024 * 1024,
@@ -125,8 +126,9 @@ export async function startFakeServer(opts = {}) {
 
     if (sub === '/hello') {
       agent.hello = body;
+      agent.helloCount = (agent.helloCount || 0) + 1;
       const cancel = st.helloCancel; st.helloCancel = [];
-      return json(res, 200, envelope(agent.id, 'poll', { cancel }));
+      return json(res, 200, envelope(agent.id, 'poll', { cancel, ...(st.serverVersion ? { server: st.serverVersion } : {}) }));
     }
     if (sub === '/unpair') { agent.revoked = true; return json(res, 200, { ok: true }); }
     if (sub === '/poll') {
@@ -145,7 +147,7 @@ export async function startFakeServer(opts = {}) {
         const j = st.jobs.get(c.job.id);
         if (j) j.deliveredAt = Date.now();
       }
-      return json(res, 200, envelope(agent.id, 'poll', { commands: cmds }));
+      return json(res, 200, envelope(agent.id, 'poll', { commands: cmds, ...(st.serverVersion ? { server: st.serverVersion } : {}) }));
     }
     const lm = /^\/jobs\/([^/]+)\/log$/.exec(sub);
     if (lm) {   // live log: accepted while the job is (or was last) this agent's, never 409

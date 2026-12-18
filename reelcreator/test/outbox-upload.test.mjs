@@ -112,7 +112,7 @@ test('upload: multipart resumes after a failure without re-sending finished part
   assert.equal(S.st.s3Puts.length, before);
 });
 
-test('restart recovery: running job with a dead pid fails "agent restarted"; an uploading render resumes', async (t) => {
+test('restart recovery: a running job with a dead pid goes back to the server (interrupted); an uploading render resumes', async (t) => {
   const { S, E, db, agentId } = await paired(t);
   const a = crypto.randomUUID();
   const b = crypto.randomUUID();
@@ -138,7 +138,7 @@ test('restart recovery: running job with a dead pid fails "agent restarted"; an 
   const run = agent.run();
   try {
     await S.waitFor(() => S.job(a).fail && S.job(b).status === 'succeeded', 10_000, 'recovery');
-    assert.deepEqual(S.job(a).fail, { type: 'internal', message: 'agent restarted', retryable: true });
+    assert.deepEqual(S.job(a).fail, { type: 'interrupted', message: 'The Mac app restarted during the job.', retryable: true });
     assert.deepEqual(S.job(b).result, { durationSec: 15, sizeBytes: 1000, previewBytes: 100, width: 540, height: 960 });
     assert.deepEqual([...S.st.files.values()].filter((f) => f.jobId === b).map((f) => [f.name, f.kind, f.size]).sort(),
       [['cover.jpg', 'cover', 1], ['preview.mp4', 'preview', 100], ['video.mp4', 'video', 1000]], 'the resumed upload sends both videos');
