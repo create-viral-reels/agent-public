@@ -90,7 +90,8 @@ test('real engine: 15 s draft render through the agent (--workers 2), uploaded a
     }
     assert.match(S.st.s3.get(`org/x/jobs/${id}/captions.srt`).toString(), /-->/);
     assert.ok(S.st.s3.get(`org/x/jobs/${id}/cover.jpg`).length > 1000);
-    assert.ok(!fs.existsSync(path.join(P.jobsDir, id)), 'work dir removed after the upload was acknowledged');
+    // complete reaches the server first, then the agent keeps the library copy and removes the work dir: wait for it
+    await S.waitFor(() => !fs.existsSync(path.join(P.jobsDir, id)), 10_000, 'work dir removed after the upload was acknowledged');
   } finally {
     if (agent) { agent.stop(); await run.catch(() => {}); }
     db.close();

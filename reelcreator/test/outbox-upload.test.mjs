@@ -47,6 +47,9 @@ test('outbox: rows written before a kill -9 are delivered after restart, in orde
   const ob = new Outbox({ db: db2, api, t: E.t });
   ob.start();
   await S.waitFor(() => S.job(jobId).status === 'succeeded', 10_000, 'complete delivered');
+  // The fake server marks the job succeeded when it gets the request, before the agent reads the reply and marks the
+  // row sent: wait for the outbox itself, not for the server.
+  await S.waitFor(() => db2.pendingOutbox().length === 0, 5_000, 'outbox rows marked sent');
   ob.stop();
   const paths = S.st.requests.filter((x) => x.path.includes(jobId)).map((x) => x.path.split('/').pop());
   assert.deepEqual(paths, ['step', 'progress', 'complete']);

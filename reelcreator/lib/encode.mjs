@@ -92,7 +92,12 @@ export async function makeReelFiles(ctx, src, dir = ctx.dir) {
     const tmp = out.replace(/\.mp4$/, '.part.mp4');
     const a = args.slice(); a[a.length - 1] = tmp;
     fs.rmSync(tmp, { force: true });
-    const r = await runProcess(P.ffmpeg, a, { env: wrapperEnv(), timeoutMs, signal, onSpawn, cwd: dir });
+    let r;
+    try {
+      r = await runProcess(P.ffmpeg, a, { env: wrapperEnv(), timeoutMs, signal, onSpawn, cwd: dir });
+    } catch (e) {   // no ffmpeg (missing path, ENOENT, EACCES): same fallback as a failed encode
+      r = { code: null, stderr: e && e.message, timedOut: false, aborted: !!signal?.aborted };
+    }
     if (r.aborted) { fs.rmSync(tmp, { force: true }); throw new JobError('canceled', 'Canceled.'); }
     if (r.code !== 0 || !fs.existsSync(tmp) || !fs.statSync(tmp).size) {
       fs.rmSync(tmp, { force: true });

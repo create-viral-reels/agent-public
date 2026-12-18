@@ -69,4 +69,9 @@ test('makeReelFiles: both files from the render; a failed encode falls back to t
   assert.deepEqual(f, { video: 'video.mp4', preview: null, videoBytes: 1000, previewBytes: null });
   assert.ok(!fs.existsSync(path.join(dir, 'preview.mp4')));
   assert.ok(logs.some((l) => l.startsWith('warn|ffmpeg could not make the Instagram file')));
+  // no ffmpeg at all (no path, or a missing file): the same fallback, never a crash of the job
+  for (const ffmpeg of [undefined, path.join(E.root, 'no-such-ffmpeg')]) {
+    const g = await makeReelFiles({ ...ctx, P: { ...E.P, ffmpeg } }, src, dir);
+    assert.deepEqual(g, { video: 'video.mp4', preview: null, videoBytes: 1000, previewBytes: null });
+  }
 });

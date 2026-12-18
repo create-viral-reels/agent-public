@@ -10,6 +10,10 @@ export const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const FIX = path.join(HERE, 'fixtures');
 export const NODE = process.execPath;
 
+// The library folder of lib/library.mjs is read from process.env first: a shell value of RC_LIBRARY_DIR must never
+// send test reels to the real ~/Movies. Each test env writes its own <stateDir>/library-dir in the temp dir.
+delete process.env.RC_LIBRARY_DIR;
+
 function wrapper(file, fakeDir, script, pre = '') {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, `#!/bin/sh\n${pre}FAKE_DIR='${fakeDir}' exec '${NODE}' '${script}' "$@"\n`, { mode: 0o755 });

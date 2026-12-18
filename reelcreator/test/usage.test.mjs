@@ -23,9 +23,14 @@ function resultEvent(file) {
   return null;
 }
 
-test('parseUsage: a real Claude Code 2.1.349 stream-json result event (haiku, frames)', () => {
-  // recorded from the real CLI (bridge/testdata/stream_haiku_frames.jsonl)
-  const ev = resultEvent(path.join(HERE, '..', '..', '..', 'bridge', 'testdata', 'stream_haiku_frames.jsonl'));
+// The `result` line of a real CLI recording (saas/bridge/testdata/stream_haiku_frames.jsonl), kept here so this repo
+// tests on its own.
+const HAIKU_RESULT = path.join(HERE, 'fixtures', 'stream-haiku-frames-result.jsonl');
+
+test('parseUsage: a real Claude Code 2.1.349 stream-json result event (haiku, frames)', {
+  skip: !fs.existsSync(HAIKU_RESULT) && `fixture missing: ${path.relative(process.cwd(), HAIKU_RESULT)} (copy the result line of saas/bridge/testdata/stream_haiku_frames.jsonl)`,
+}, () => {
+  const ev = resultEvent(HAIKU_RESULT);
   assert.ok(ev, 'sample has a result event');
   const u = parseUsage(ev, 'haiku');
   assert.deepEqual(u, {
