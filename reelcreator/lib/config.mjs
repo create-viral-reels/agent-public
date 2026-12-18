@@ -13,6 +13,7 @@ export const JOB_SLOT = {
   carousel_render: 'render',   // carousels: lib/jobs/carousel_render.mjs
   kit_draw: 'claude',            // a kit image drawn by the engine: lib/jobs/kit_draw.mjs (server slot: claude)
   template_create: 'render',     // a new template from a source reel: lib/jobs/template_create.mjs
+  reel_transcode: 'login',       // the small copy of an old reel, ffmpeg only (the light slot): lib/jobs/reel_transcode.mjs
 };
 export const ALLOWED_PLATFORMS = ['darwin-arm64', 'darwin-x64'];
 

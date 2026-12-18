@@ -75,6 +75,7 @@ export function carouselInfo(P) {
 /** Static-ish facts; claude status and jobs are added by the caller. */
 export async function collectCaps(P) {
   const eng = engineInfo(P);
+  const ffmpeg = await ffmpegVersion(P);
   const perf = Number(sysctl('hw.perflevel0.physicalcpu')) || null;
   return {
     agentVersion: AGENT_VERSION,
@@ -84,11 +85,12 @@ export async function collectCaps(P) {
     ramGb: Math.round(os.totalmem() / 2 ** 30),
     diskFreeGb: diskFreeGb(fs.existsSync(P.root) ? P.root : os.homedir()),
     node: process.versions.node,
-    ffmpeg: await ffmpegVersion(P),
+    ffmpeg,
     claudeVersion: await claudeVersion(P),
     engine: { installed: eng.installed, version: eng.version },
     hyperframes: hyperframesInfo(P),
     carousel: carouselInfo(P),
+    transcode: { installed: !!ffmpeg },   // reel_transcode: the small copy of an old reel (lib/jobs/reel_transcode.mjs)
     styles: eng.styles,
     slots: { render: SLOTS.render, claude: SLOTS.claude },
   };

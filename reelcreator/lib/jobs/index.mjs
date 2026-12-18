@@ -18,6 +18,7 @@ import * as hfRender from './hf_render.mjs';
 import * as carouselRender from './carousel_render.mjs';
 import * as kitDraw from './kit_draw.mjs';
 import * as templateCreate from './template_create.mjs';
+import * as reelTranscode from './reel_transcode.mjs';
 
 export const HANDLERS = {
   claude_ask: { run: claudeAsk.run },
@@ -32,6 +33,7 @@ export const HANDLERS = {
   carousel_render: { run: carouselRender.run, resume: carouselRender.resume },   // carousels: engine `carousel` (BUILD-CONTRACT §14)
   kit_draw: { run: kitDraw.run },                  // kit images: engine `studio draw` (KIT-AND-TEMPLATES-PLAN)
   template_create: { run: templateCreate.run },    // a new template: Claude preset template + `studio check|demo`
+  reel_transcode: { run: reelTranscode.run, resume: reelTranscode.resume },   // "Make small copy" of an old reel (ffmpeg)
 };
 
 export const MAX_LOG_LINES = 2000;   // per job run (contract §4.4)
