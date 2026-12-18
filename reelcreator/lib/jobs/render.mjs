@@ -34,7 +34,7 @@ export function sanitizeTitle(t) {
 }
 
 /** Lease data → validated make arguments (the API validated already; the agent re-checks what reaches argv). */
-export function makeArgs(d, { scriptFile, projDir, workers, overridesFile, logoFiles }) {
+export function makeArgs(d, { scriptFile, projDir, workers, overridesFile, logoFiles, brandFile }) {
   const bad = (m) => new JobError('invalid_request', m);
   if (typeof d.style !== 'string' || !/^[a-z0-9][a-z0-9-]{0,63}$/.test(d.style)) throw bad('unknown style');
   const lang = d.lang == null ? 'hinglish' : d.lang;
@@ -59,7 +59,39 @@ export function makeArgs(d, { scriptFile, projDir, workers, overridesFile, logoF
   // the owner's logo as a small corner mark (BUILD-CONTRACT §16): the engine picks the variant for the palette bg
   if (logoFiles && logoFiles.dark) args.push('--logo-dark', logoFiles.dark);
   if (logoFiles && logoFiles.light) args.push('--logo-light', logoFiles.light);
+  if (brandFile && cleanBrand(d.brand)) args.push('--brand', brandFile);   // handle / CTA on the end card
   return args;
+}
+
+/**
+ * Lease `brand` {handle?, cta?} (the project's Instagram handle; API jobs/handlers/render.py) → the engine's
+ * --brand file, or null. Re-checked here because it reaches the rendered video. An older engine ignores --brand.
+ */
+export function cleanBrand(b) {
+  if (b == null) return null;
+  const bad = (m) => new JobError('invalid_request', `brand: ${m}`);
+  if (typeof b !== 'object' || Array.isArray(b)) throw bad('must be an object');
+  const out = {};
+  for (const [k, v] of Object.entries(b)) {
+    if (v == null || v === '') continue;
+    if (k === 'handle') {
+      const h = typeof v === 'string' ? v.trim().replace(/^@/, '') : '';
+      if (!/^[A-Za-z0-9._]{1,30}$/.test(h)) throw bad('bad handle');
+      out.handle = h;
+    } else if (k === 'cta') {
+      const t = typeof v === 'string' ? v.normalize('NFC').replace(/\s+/g, ' ').trim() : '';
+      if (!t || t.length > 80 || /[\u0000-\u001f\u007f-\u009f<>`]/.test(t)) throw bad('bad cta');
+      out.cta = t;
+    } else throw bad(`unknown key ${k}`);
+  }
+  return Object.keys(out).length ? out : null;
+}
+
+/** The engine's reel check (result.check of `cvr-reel make`) → a small summary for complete(), or null. */
+export function checkSummary(c) {
+  if (!c || typeof c !== 'object' || typeof c.score !== 'number') return null;
+  const lines = (a) => (Array.isArray(a) ? a : []).filter((x) => typeof x === 'string').slice(0, 10).map((x) => x.slice(0, 200));
+  return { ok: c.ok === true, score: Math.max(0, Math.min(100, Math.round(c.score))), errors: lines(c.errors), warns: lines(c.warns) };
 }
 
 /* ── Enhance: lease `overrides` (styleOverrides fragment; API: reels_api/style_overrides.py) → --overrides <file> ──
@@ -198,9 +230,12 @@ export async function run(ctx) {
   const scriptFile = path.join(dir, 'script.txt');
   const projDir = path.join(dir, 'proj');
   const overridesFile = path.join(dir, 'overrides.json');
-  makeArgs(d, { scriptFile, projDir, workers: ctx.t.renderWorkers, overridesFile });   // validate before any download
+  const brandFile = path.join(dir, 'brand.json');
+  makeArgs(d, { scriptFile, projDir, workers: ctx.t.renderWorkers, overridesFile, brandFile });   // validate before any download
   const logoFiles = await fetchLogos(d, path.join(dir, 'brand'), { signal: ctx.signal });
-  const args = makeArgs(d, { scriptFile, projDir, workers: ctx.t.renderWorkers, overridesFile, logoFiles });
+  const args = makeArgs(d, { scriptFile, projDir, workers: ctx.t.renderWorkers, overridesFile, logoFiles, brandFile });
+  const brand = cleanBrand(d.brand);
+  if (brand) fs.writeFileSync(brandFile, JSON.stringify(brand), { mode: 0o600 });
   fs.writeFileSync(scriptFile, cleanScript(d.scriptText), { mode: 0o600 });
   const ov = cleanOverrides(d.overrides);
   if (ov) fs.writeFileSync(overridesFile, JSON.stringify(ov), { mode: 0o600 });
@@ -247,6 +282,8 @@ export async function run(ctx) {
     durationSec: result.duration ?? null, sizeBytes: fs.statSync(path.join(dir, 'video.mp4')).size,
     width: result.width ?? null, height: result.height ?? null,
   };
+  const check = checkSummary(result.check);
+  if (check) { meta.check = check; log(check.ok ? 'info' : 'warn', `Reel check: ${check.score}/100${check.errors.length ? ` · ${check.errors.length} error(s)` : ''}${check.warns.length ? ` · ${check.warns.length} warning(s)` : ''}`); }
   fs.writeFileSync(path.join(dir, 'result.json'), JSON.stringify(meta), { mode: 0o600 });
   log('result', `Rendered ${meta.durationSec != null ? `${meta.durationSec} s, ` : ''}${(meta.sizeBytes / 1048576).toFixed(1)} MB`);
   await finish(ctx, meta);
@@ -261,7 +298,7 @@ export async function finish(ctx, meta) {
   const files = OUTPUTS.filter(([, name]) => fs.existsSync(path.join(dir, name)))
     .map(([kind, name, contentType]) => ({ name, kind, path: path.join(dir, name), contentType }));
   await ctx.upload(files);
-  await ctx.complete({ durationSec: m.durationSec, sizeBytes: m.sizeBytes, width: m.width, height: m.height });
+  await ctx.complete({ durationSec: m.durationSec, sizeBytes: m.sizeBytes, width: m.width, height: m.height, ...(m.check ? { check: m.check } : {}) });
   ctx.removeWorkDir();
 }
 

@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { mask, maskDeep, remember, forget, _resetForTests } from '../lib/mask.mjs';
 import { buildArgs, sanitizeSpec, classify, Trace, DENY_RULES, ASK_SYSTEM } from '../lib/claude.mjs';
-import { overall, makeArgs, sanitizeTitle, themeArgs, previewArgs } from '../lib/jobs/render.mjs';
+import { overall, makeArgs, sanitizeTitle, themeArgs, previewArgs, cleanBrand, checkSummary } from '../lib/jobs/render.mjs';
 import { extractUrl, loginCommand } from '../lib/login.mjs';
 import { capsHash } from '../lib/caps.mjs';
 import { makeEnv } from './helpers.mjs';
@@ -148,4 +148,19 @@ test('caps hash ignores checkedAt and small disk changes', () => {
   const b = { ...a, diskFreeGb: 50.7, claude: { ...a.claude, checkedAt: '2' }, jobs: [{ id: 'x' }] };
   assert.equal(capsHash(a), capsHash(b));
   assert.notEqual(capsHash(a), capsHash({ ...a, claude: { ...a.claude, loggedIn: false } }));
+});
+
+test('render: lease brand -> --brand file (handle/cta re-checked), check summary for complete', () => {
+  const o = { scriptFile: '/j/s.txt', projDir: '/j/p', brandFile: '/j/brand.json' };
+  assert.deepEqual(makeArgs({ style: 'a', brand: { handle: '@paisa.wala' } }, o).slice(-2), ['--brand', '/j/brand.json']);
+  assert.ok(!makeArgs({ style: 'a' }, o).includes('--brand'));
+  assert.ok(!makeArgs({ style: 'a', brand: { handle: '' } }, o).includes('--brand'));
+  assert.deepEqual(cleanBrand({ handle: ' @abc_1 ', cta: ' Follow  karo ' }), { handle: 'abc_1', cta: 'Follow karo' });
+  assert.equal(cleanBrand(null), null);
+  for (const b of [{ handle: 'a b' }, { cta: '<b>' }, { cta: 'x'.repeat(81) }, { website: 'https://x' }, ['a']])
+    assert.throws(() => cleanBrand(b), /brand/, JSON.stringify(b));
+  assert.deepEqual(checkSummary({ ok: false, score: 88.6, errors: ['e1', 5], warns: Array.from({ length: 12 }, (_, i) => `w${i}`) }),
+    { ok: false, score: 89, errors: ['e1'], warns: Array.from({ length: 10 }, (_, i) => `w${i}`) });
+  assert.equal(checkSummary(undefined), null);
+  assert.equal(checkSummary({ score: 'x' }), null);
 });

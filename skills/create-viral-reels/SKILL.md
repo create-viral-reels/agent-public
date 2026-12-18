@@ -15,8 +15,15 @@ Engine docs if you need detail: `~/Library/Application Support/CreateViralReels/
 
 ## 1. Understand the ask
 
+First run `cvr-reel prefs`. It prints the creator's saved brand (handle, CTA, colours) and their standing
+instructions (`rules`). Follow every rule in every reel unless the user asks otherwise for this one reel.
+When the user says something meant for every reel ("always…", "from now on…", "never…", "my handle is…"), save it:
+`cvr-reel prefs add "<the rule, short, in their words>"`, or a brand field with
+`cvr-reel prefs set handle|cta|name|website|bg|ink|accent|accent2 <value>`. Confirm in one line. Never save keys or
+passwords there (the engine refuses them anyway). One-off wishes are not saved.
+
 Get (or sensibly assume, then state your assumption): topic, language (`hi` for Hindi/Hinglish, `en` for
-English), length (default 30 s; keep 20-45 s), tone, and the creator's handle for the CTA if they gave one.
+English; `cvr-reel langs` lists the others: mr gu bn ta te kn ml pa or), length (default 30 s; keep 20-45 s), tone, and the creator's handle for the CTA if they gave one.
 Ask at most one short question, only if the topic itself is missing.
 
 ## 2. Pick a style
@@ -49,7 +56,15 @@ If the user names a style, use it. Tell the user which style you picked and why 
 ## 3. Write the script
 
 Write in the user's language and register: Hinglish in Roman script (default for Indian creators), Hindi in
-Devanagari, or plain English. Rules:
+Devanagari, plain English, or another Indian language in its own script the way people speak it on reels.
+For mr, gu, bn, ta, te, kn, ml, pa and or, tell the user two things: the on-screen labels still wait for a native
+speaker's review, and the ElevenLabs voice for that language is not tested yet (listen before posting).
+
+User clips: `cvr-reel footage add videos/<slug> <clip.mp4> --id <id>` (mp4/mov/webm, 60 s and 200 MB max), then
+start a beat with `[clip: <id> 2.0-6.5]` (trim optional; add ` audio` to keep the clip's sound). That beat shows
+the clip full-bleed with the text on top. Only use clips the user owns or may use.
+
+Rules:
 
 - **Line 1 is the hook** - a bold claim, number, question or "stop doing X". It must work with the sound off.
 - Then 3-5 **beats**, one idea each, separated by a **blank line** (each beat becomes a scene).
@@ -83,10 +98,14 @@ Work in `videos/<slug>/` (relative to the workspace; `<slug>` = short kebab-case
 
 ```bash
 cvr-reel make --style <id> --script videos/<slug>/script.txt --out videos/<slug> \
-  --lang hi --len 30 [--music <mood>] [--voice-id <elevenlabs voice id>] [--name <file-stem>] [--draft]
+  --lang hi --len 30 [--music <mood>] [--voice-id <elevenlabs voice id>] [--name <file-stem>] [--draft] \
+  [--brand saved]
 ```
 
-- `--lang hi` for Hindi/Hinglish, `en` for English. `--len` = target seconds.
+- `--brand saved` puts the saved handle and CTA on the end card and uses the saved colours (bg, ink and accent
+  together) as the palette. Use it whenever `cvr-reel prefs` shows a brand.
+
+- `--lang hi` for Hindi/Hinglish, `en` for English, or a code from `cvr-reel langs`. `--len` = target seconds.
 - `--music`: `calm upbeat epic lofi festive tense corporate hype inspiring playful dramatic` (default: the style's).
 - `--draft` = fast 540x960 preview; omit it for the final 1080x1920. A final 30 s reel takes a few minutes.
 - Voice: only with `--voice-id` **and** a configured ElevenLabs key (file `state/elevenlabs.key` in the
@@ -99,10 +118,24 @@ Output, line by line:
 
 - `{"event":"progress","stage":"new|voice|render|mix|export","pct":..}` - just progress.
 - `{"event":"warn",...}` - continue, but mention it to the user.
-- `{"event":"error","ok":false,"error":"..."}` + exit code 1 - see step 5.
+- `{"event":"error","ok":false,"error":"..."}` + exit code 1 - see step 6.
 - Last line `{"event":"result","ok":true,"video":...,"srt":...,"cover":...,"duration":..,"voice":..,"mood":..}`.
 
-## 5. When something fails
+## 5. Look, check, fix
+
+`make` checks the reel at the end. The result line has `check: {ok, score, errors, warns, sheet, report}`:
+safe area, text overflow, captions over text, hook readable at 1 s, black or frozen frames, length, speech rate and
+loudness. Then:
+
+1. Read `check.sheet` (one still per scene). Look at it like a viewer: is the hook readable, is anything cut off,
+   overlapping, too small, too empty or too busy?
+2. For a closer look at any moment: `cvr-reel stills videos/<slug> 0.5 3 7.2` (writes `stills/sheet.jpg`).
+3. Fix each error (and each warning you agree with) in `videos/<slug>/reel.json`, then run the steps in section 7
+   and `cvr-reel check videos/<slug>` again.
+
+Do at most 2 rounds. If a warning is deliberate, say which and why in your report.
+
+## 6. When something fails
 
 Read the `error` text and fix the cause, then re-run once:
 
@@ -114,7 +147,7 @@ Read the `error` text and fix the cause, then re-run once:
 
 If it fails twice, stop and report the exact error line.
 
-## 6. Tweaks without re-writing
+## 7. Tweaks without re-writing
 
 `make` (re)creates `reel.json` from the script. For visual tweaks, edit `videos/<slug>/reel.json` instead
 (scene `elements[].text`, `layout`, `tone`, `music.mood`/`volume`, `captions`, `styleOverrides.palette`; see
@@ -129,10 +162,10 @@ cvr-reel export videos/<slug>
 
 If the script itself changes, update `script.txt` and run `make` again.
 
-## 7. Report
+## 8. Report
 
 Give the user, from the result line: the mp4 path, the .srt path, the cover image path, duration, style, voice
-(`elevenlabs` / `none`) and music mood. Offer a next step (different style, voice, shorter cut). Also give a
+(`elevenlabs` / `none`), music mood and the check score. Offer a next step (different style, voice, shorter cut). Also give a
 ready-to-post caption (2-3 lines in the same language) and 5-8 relevant hashtags.
 
 ## Content rules
