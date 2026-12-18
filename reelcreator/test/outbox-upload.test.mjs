@@ -131,6 +131,9 @@ test('restart recovery: running job with a dead pid fails "agent restarted"; an 
     assert.ok(!S.job(c).fail);
     assert.equal(db.getJob(c).status, 'canceled');
     await S.waitFor(() => !fs.existsSync(dirB), 3000, 'render work dir removed after upload');
+    // the resumed upload also kept a copy in the reel library (lib/library.mjs; makeEnv points it at the temp dir)
+    const kept = fs.readdirSync(path.join(E.root, 'library', 'Reels')).sort();
+    assert.deepEqual(kept.map((f) => f.replace(/^\d{4}-\d\d-\d\d /, '')), ['Reel.jpg', 'Reel.mp4']);
   } finally {
     agent.stop();
     await run;

@@ -56,6 +56,8 @@ test('real engine: 15 s draft render through the agent (--workers 2), uploaded a
   const S = await startFakeServer({});
   const P = paths(env);
   initLog(P.logFile);
+  fs.mkdirSync(P.stateDir, { recursive: true });
+  fs.writeFileSync(path.join(P.stateDir, 'library-dir'), path.join(tmp, 'library'));   // never ~/Movies in a test
   const db = new Store(P.dbFile);
   let agent, run;
   try {

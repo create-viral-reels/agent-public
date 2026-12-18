@@ -1,4 +1,5 @@
 // Paths, versions and tunables (contract §1, §8). Every path can be moved by an env var so tests run in a temp dir.
+import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -46,6 +47,23 @@ export function paths(env = process.env) {
     logDir,
     logFile: path.join(logDir, 'reelcreator.log'),
   };
+}
+
+/**
+ * The reel library: the folder where the Mac keeps a copy of each finished reel (lib/library.mjs), or null (off).
+ * RC_LIBRARY_DIR (env) wins, then the one-line file <stateDir>/library-dir (setup.sh library-dir), else
+ * ~/Movies/Create Viral Reels. "off" turns it off. Read at each job, so a change needs no restart.
+ */
+export function libraryDir(env = process.env, stateDir = paths(env).stateDir) {
+  let v = env.RC_LIBRARY_DIR;
+  if (v == null || v === '') {
+    try { v = fs.readFileSync(path.join(stateDir, 'library-dir'), 'utf8').trim(); } catch { v = ''; }
+  }
+  v = String(v).trim();
+  if (/^off$/i.test(v)) return null;
+  if (!v) return path.join(os.homedir(), 'Movies', 'Create Viral Reels');
+  if (v === '~' || v.startsWith('~/')) v = path.join(os.homedir(), v.slice(1));
+  return path.resolve(v);
 }
 
 const num = (v, d) => (v != null && v !== '' && Number.isFinite(+v) ? +v : d);

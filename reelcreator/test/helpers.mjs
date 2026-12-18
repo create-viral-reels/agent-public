@@ -36,6 +36,9 @@ export function makeEnv(opts = {}) {
   };
   const P = paths(env);
   for (const d of [P.bin, P.workspace, P.claudeHome]) fs.mkdirSync(d, { recursive: true });
+  // the reel library (lib/library.mjs) goes to the temp dir, never to ~/Movies
+  fs.mkdirSync(P.stateDir, { recursive: true });
+  if (!fs.existsSync(path.join(P.stateDir, 'library-dir'))) fs.writeFileSync(path.join(P.stateDir, 'library-dir'), path.join(root, 'library'));
   if (opts.claude !== false) {
     const pre = opts.browserPassthrough === false ? '' : '# passes BROWSER through (W6)\n';
     wrapper(P.cvrClaude, fakeDir, path.join(FIX, 'fake-claude.mjs'), pre);

@@ -25,10 +25,11 @@ import { pipeline } from 'node:stream/promises';
 import { runProcess, wrapperEnv, isExecutable } from '../env.mjs';
 import { JobError } from '../claude.mjs';
 import { mask } from '../mask.mjs';
-import { claudeLoop, stepUntil } from './common.mjs';
+import { claudeLoop, stepUntil, lenTimeoutMs } from './common.mjs';
 import { makeArgs, cleanScript } from './render.mjs';
 import { fetchAssetList } from './assets.mjs';
 import * as L from '../log.mjs';
+import { keepJobCopy } from '../library.mjs';
 
 const say = (ctx, kind, text) => { if (typeof ctx.log === 'function') ctx.log(kind, text); };
 
@@ -295,10 +296,11 @@ async function renderComposition(ctx, { videoName, coverName, coverKind = 'cover
   ctx.progress('render', 'Rendering (HyperFrames)', 15);
   const out = path.join(proj, 'out.mp4');
   const workers = ctx.t.renderWorkers ? String(ctx.t.renderWorkers) : 'auto';
+  const hfTmo = lenTimeoutMs(ctx.t.renderTimeoutMs, audioDur || d.lenSec);   // a 3 min reel gets 3x the time
   let pct = 15;
   const r = await runProcess(P.cvrHf, ['--offline', 'render', proj, '-o', out, '--fps', String(fps), '--quality', d.quality === 'draft' ? 'draft' : 'looks',
     '--workers', workers, '--no-wait'], {
-    cwd: dir, env: hfEnv(), timeoutMs: ctx.t.renderTimeoutMs, signal: ctx.signal, onSpawn: ctx.onSpawn,
+    cwd: dir, env: hfEnv(), timeoutMs: hfTmo, signal: ctx.signal, onSpawn: ctx.onSpawn,
     onLine: (line) => {
       const m = /^@hf-progress (\{.*\})\s*$/.exec(line);
       if (!m) return;
@@ -311,7 +313,7 @@ async function renderComposition(ctx, { videoName, coverName, coverKind = 'cover
     },
   });
   if (r.aborted) throw new JobError('canceled', 'Canceled.');
-  if (r.timedOut) throw new JobError('timeout', `The HyperFrames render timed out after ${Math.round(ctx.t.renderTimeoutMs / 60000)} min.`);
+  if (r.timedOut) throw new JobError('timeout', `The HyperFrames render timed out after ${Math.round(hfTmo / 60000)} min.`);
   if (r.code !== 0 || !fs.existsSync(out)) {
     const tail = `${r.stderr || ''}\n${r.stdout || ''}`.trim().split('\n').filter((l) => l && !l.startsWith('@hf-progress') && !/[█░]/.test(l)).slice(-4).join(' | ');
     throw new JobError('internal', mask(`hyperframes render exited ${r.code ?? r.signal}: ${tail}`).split(dir).join('<job>').slice(0, 500));
@@ -355,6 +357,8 @@ export async function finish(ctx, meta) {
   await ctx.upload(files);
   const { files: _f, ...result } = m;
   await ctx.complete(result);
+  // a HyperFrames reel (not the voice-over, not a motion preview) goes to the Mac's reel library too
+  if (ctx.type === 'hf_render' && m.mode === 'render') await keepJobCopy(ctx, files, { draft: (ctx.data || {}).quality === 'draft' });
   ctx.removeWorkDir();
 }
 

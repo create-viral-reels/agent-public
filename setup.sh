@@ -30,6 +30,9 @@
 #   setup.sh reelcreator-uninstall             unpair, stop and remove the LaunchAgent and ROOT/reelcreator*
 #   setup.sh reelcreator <args…>               run the agent CLI (pair|run|status|doctor|unpair|logs)
 #   setup.sh pair [--server <url>] [--name N]  same as: setup.sh reelcreator pair …
+#   setup.sh library-dir [<path>|off|default]  where the Mac keeps a copy of each finished reel (default
+#                                              ~/Movies/Create Viral Reels/<Project>/<date> <title>.mp4); no argument
+#                                              shows it. Same as: setup.sh reelcreator config library-dir …
 #
 # bash 3.2 compatible. No sudo, no Homebrew. Refuses to run as root.
 set -euo pipefail
@@ -942,7 +945,49 @@ cmd_reelcreator_uninstall() {
   ok "removed $RC_DIR, $RC_STATE and $BIN/reelcreator"
 }
 
+# The reel library (agent lib/library.mjs, lib/config.mjs libraryDir): the one-line file RC_STATE/library-dir.
+# The agent reads it at each job, so a change needs no restart. RC_LIBRARY_DIR in the agent's env would win.
+RC_LIBRARY_FILE="$RC_STATE/library-dir"
+RC_LIBRARY_DEFAULT="$HOME/Movies/Create Viral Reels"
+
+rc_library_dir() {
+  local v=""
+  [ -f "$RC_LIBRARY_FILE" ] && v="$(head -1 "$RC_LIBRARY_FILE" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+  case "$v" in
+    '') printf '%s' "$RC_LIBRARY_DEFAULT" ;;
+    [Oo][Ff][Ff]) printf 'off' ;;
+    '~') printf '%s' "$HOME" ;;
+    '~/'*) printf '%s' "$HOME/${v#\~/}" ;;
+    *) printf '%s' "$v" ;;
+  esac
+}
+
+cmd_library_dir() {
+  local v="${1:-}"
+  if [ -z "$v" ]; then
+    v="$(rc_library_dir)"
+    if [ "$v" = off ]; then info "reel library: off (set a folder with: $0 library-dir <path>)"
+    else info "reel library: $v"; fi
+    return 0
+  fi
+  [ $# -le 1 ] || die "library-dir takes one argument: <path>|off|default (quote a path with spaces)"
+  ( umask 077; mkdir -p "$RC_STATE" )
+  case "$v" in
+    off|OFF|Off)
+      printf 'off\n' > "$RC_LIBRARY_FILE"; ok "reel library off: finished reels stay only in the web app" ;;
+    default)
+      rm -f "$RC_LIBRARY_FILE"; ok "reel library: $RC_LIBRARY_DEFAULT (default)" ;;
+    *)
+      case "$v" in '~') v="$HOME" ;; '~/'*) v="$HOME/${v#\~/}" ;; /*) ;; *) v="$PWD/$v" ;; esac
+      if [ ! -d "$v" ]; then mkdir -p "$v" && chmod 755 "$v" 2>/dev/null || true; fi
+      [ -d "$v" ] && [ -w "$v" ] || die "cannot write to $v (pick a folder you own; macOS asks before an app writes to Desktop, Documents or Downloads)"
+      printf '%s\n' "$v" > "$RC_LIBRARY_FILE"; ok "reel library: $v" ;;
+  esac
+  chmod 600 "$RC_LIBRARY_FILE" 2>/dev/null || true
+}
+
 cmd_reelcreator() {
+  if [ "${1:-}" = config ] && [ "${2:-}" = library-dir ]; then shift 2; cmd_library_dir "$@"; return; fi
   [ -x "$BIN/reelcreator" ] || die "reelcreator is not installed; run: $0 reelcreator-install --server <url>"
   exec "$BIN/reelcreator" "$@"
 }
@@ -1086,6 +1131,9 @@ cmd_status() {
     fi
     if [ -n "$rid" ]; then info "reelcreator: paired with $rsrv (agent $rid), $v"
     else info "reelcreator: installed, not paired, $v"; fi
+    v="$(rc_library_dir)"
+    if [ "$v" = off ]; then info "reel library: off (turn on: $0 library-dir default)"
+    else info "reel library: $v (change: $0 library-dir <path>|off)"; fi
   else
     info "reelcreator: not installed"
   fi
@@ -1129,8 +1177,9 @@ main() {
     hyperframes-install) cmd_hyperframes_install ;;
     hf)        [ -x "$BIN/cvr-hf" ] || die "HyperFrames is not installed; run: $0 hyperframes-install"; exec "$BIN/cvr-hf" "$@" ;;
     pair)        cmd_reelcreator pair "$@" ;;
-    ""|-h|--help|help) sed -n '2,34p' "$0" | sed 's/^# \{0,1\}//' ;;
-    *) die "unknown command: $cmd (install|status|claude|reel|serve|serve-install|serve-uninstall|uninstall|reelcreator-install|reelcreator-uninstall|reelcreator|pair|hyperframes-install|hf)" ;;
+    library-dir) cmd_library_dir "$@" ;;
+    ""|-h|--help|help) sed -n '2,37p' "$0" | sed 's/^# \{0,1\}//' ;;
+    *) die "unknown command: $cmd (install|status|claude|reel|serve|serve-install|serve-uninstall|uninstall|reelcreator-install|reelcreator-uninstall|reelcreator|pair|library-dir|hyperframes-install|hf)" ;;
   esac
 }
 

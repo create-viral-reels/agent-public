@@ -8,6 +8,8 @@ import { mask } from '../mask.mjs';
 import * as L from '../log.mjs';
 import { cleanAsset, fetchAsset, IMAGE_EXT } from './assets.mjs';
 import * as studioRender from './studio_render.mjs';
+import { MAX_LEN_SEC, lenTimeoutMs } from './common.mjs';
+import { keepJobCopy } from '../library.mjs';
 
 const LANGS = { hinglish: 'hi', hi: 'hi', en: 'en' };
 const MAX_SCRIPT = 8000;
@@ -41,7 +43,7 @@ export function makeArgs(d, { scriptFile, projDir, workers, overridesFile, logoF
   const lang = d.lang == null ? 'hinglish' : d.lang;
   if (!Object.hasOwn(LANGS, lang)) throw bad('lang must be hinglish, hi or en');
   const lenSec = d.lenSec == null ? 30 : d.lenSec;
-  if (!Number.isInteger(lenSec) || lenSec < 10 || lenSec > 90) throw bad('lenSec must be an integer 10..90');
+  if (!Number.isInteger(lenSec) || lenSec < 10 || lenSec > MAX_LEN_SEC) throw bad(`lenSec must be an integer 10..${MAX_LEN_SEC}`);
   const args = ['make', '--style', d.style, '--script', scriptFile, '--lang', LANGS[lang], '--len', String(lenSec), '--out', projDir, '--name', 'reel'];
   const title = sanitizeTitle(d.title);
   if (title) args.push('--title', title);
@@ -249,8 +251,9 @@ export async function run(ctx) {
   log('info', `Engine: style ${d.style}, ${args[args.indexOf('--len') + 1]} s, ${args[args.indexOf('--lang') + 1]}${d.voiceId ? ', ElevenLabs voice' : ''}${d.draft ? ', draft' : ''}${th}${ovt}`);
   ctx.progress('new', STAGE_TEXT.new, 0);
   let pct = 0, result = null, engineErr = null;
+  const tmo = lenTimeoutMs(ctx.t.renderTimeoutMs, d.lenSec);   // longer reels (up to 3 min) get more time
   const r = await runProcess(P.cvrReel, args, {
-    cwd: dir, env: wrapperEnv(key ? { CVR_ELEVENLABS_KEY: key } : {}), timeoutMs: ctx.t.renderTimeoutMs,
+    cwd: dir, env: wrapperEnv(key ? { CVR_ELEVENLABS_KEY: key } : {}), timeoutMs: tmo,
     signal: ctx.signal, onSpawn: ctx.onSpawn,
     onLine: (line) => {
       let ev; try { ev = JSON.parse(line); } catch { return; }
@@ -266,7 +269,7 @@ export async function run(ctx) {
     },
   });
   if (r.aborted) throw new JobError('canceled', 'Canceled.');
-  if (r.timedOut) throw new JobError('timeout', `The render timed out after ${Math.round(ctx.t.renderTimeoutMs / 60000)} min.`);
+  if (r.timedOut) throw new JobError('timeout', `The render timed out after ${Math.round(tmo / 60000)} min.`);
   if (!(result && result.ok && r.code === 0)) {
     const tail = r.stderr ? r.stderr.trim().split('\n').slice(-2).join(' | ') : '';
     const why = engineErr || `engine exited ${r.code ?? r.signal}${tail ? ': ' + tail : ''}`;
@@ -302,6 +305,7 @@ export async function finish(ctx, meta) {
     .map(([kind, name, contentType]) => ({ name, kind, path: path.join(dir, name), contentType }));
   await ctx.upload(files);
   await ctx.complete({ durationSec: m.durationSec, sizeBytes: m.sizeBytes, width: m.width, height: m.height, ...(m.check ? { check: m.check } : {}) });
+  await keepJobCopy(ctx, files);   // the Mac's reel library (lib/library.mjs); never fails the job
   ctx.removeWorkDir();
 }
 

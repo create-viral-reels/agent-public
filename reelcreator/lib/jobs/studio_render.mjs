@@ -17,6 +17,7 @@ import { runProcess, wrapperEnv, isExecutable } from '../env.mjs';
 import { runClaude, JobError } from '../claude.mjs';
 import { mask } from '../mask.mjs';
 import { cleanScript, cleanBrand, sanitizeTitle, finish } from './render.mjs';
+import { MAX_LEN_SEC, lenTimeoutMs } from './common.mjs';
 import { cleanKit, fetchKit, applyHostToReel, kitPrompt, MAX_KIT_CLIPS_USED } from './kit.mjs';
 import { cleanCustomStyle, ensureCustomStyle, CUSTOM_ID } from './custom_style.mjs';
 
@@ -106,7 +107,7 @@ export function studioArgs(d) {
   const lang = d.lang == null ? 'hinglish' : d.lang;
   if (!Object.hasOwn(LANGS, lang)) throw bad('lang must be hinglish, hi or en');
   const lenSec = d.lenSec == null ? 30 : d.lenSec;
-  if (!Number.isInteger(lenSec) || lenSec < 10 || lenSec > 90) throw bad('lenSec must be an integer 10..90');
+  if (!Number.isInteger(lenSec) || lenSec < 10 || lenSec > MAX_LEN_SEC) throw bad(`lenSec must be an integer 10..${MAX_LEN_SEC}`);
   let voiceId = null;
   if (d.voiceId != null && d.voiceId !== '') {
     if (typeof d.voiceId !== 'string' || !/^[A-Za-z0-9]{1,64}$/.test(d.voiceId)) throw bad('invalid voiceId');
@@ -251,14 +252,14 @@ export async function run(ctx) {
     reel.voice = { ...(reel.voice || {}), voice_id: a.voiceId };
     fs.writeFileSync(rf, JSON.stringify(reel, null, 2) + '\n');
     ctx.progress('voice', 'Recording the voice-over', 6);
-    await studio(ctx, ws, ['voice', NAME], { extra: { ELEVENLABS_API_KEY: key }, timeoutMs: 10 * 60_000, label: 'voice' });
+    await studio(ctx, ws, ['voice', NAME], { extra: { ELEVENLABS_API_KEY: key }, timeoutMs: lenTimeoutMs(10 * 60_000, a.lenSec), label: 'voice' });
     voiced = fs.existsSync(path.join(proj, 'build', 'words.json'));
   } else if (a.voiceId) log('warn', 'Voice requested but no ElevenLabs key on this Mac: the reel has music and on-screen text only.');
 
   // Claude writes the scenes from the template, and looks at them
   ctx.progress('compose', 'Claude is building the scenes from the template', 10);
   // a 3D template: Claude also writes, previews and draft-renders the Blender shots, so it gets the longer limit
-  const spec = { preset: 'studio', model: a.model, prompt: studioPrompt(a, { voiced, blender, styleRel, kit: kitPrompt(kit, a.style, { footage }) }), system: STUDIO_SYSTEM, timeoutSec: blender ? 3600 : 1800 };
+  const spec = { preset: 'studio', model: a.model, prompt: studioPrompt(a, { voiced, blender, styleRel, kit: kitPrompt(kit, a.style, { footage }) }), system: STUDIO_SYSTEM, timeoutSec: blender ? 3600 : Math.min(3600, lenTimeoutMs(1800, a.lenSec) / 1000) };   // 3 min reel: 1 h
   const r = await runClaude(spec, {
     P, jobDir: ws, env: ctx.studioExtra, signal: ctx.signal, onSpawn: ctx.onSpawn, authCheck: ctx.authCheck,
     onLog: (kind, text) => log(kind === 'tool' ? 'tool' : 'claude', String(text).split(ws).join('<ws>')),
@@ -286,9 +287,9 @@ export async function run(ctx) {
   // render, mix and export
   ctx.progress('render', 'Rendering', 60);
   const workers = ctx.t.renderWorkers ? ['--workers', String(ctx.t.renderWorkers)] : [];
-  await studio(ctx, ws, ['render', NAME, ...(a.draft ? [] : ['--final']), ...workers], { label: 'render' });
+  await studio(ctx, ws, ['render', NAME, ...(a.draft ? [] : ['--final']), ...workers], { timeoutMs: lenTimeoutMs(ctx.t.renderTimeoutMs, a.lenSec), label: 'render' });
   ctx.progress('export', 'Exporting', 92);
-  await studio(ctx, ws, ['export', NAME], { timeoutMs: 10 * 60_000, label: 'export' });
+  await studio(ctx, ws, ['export', NAME], { timeoutMs: lenTimeoutMs(10 * 60_000, a.lenSec), label: 'export' });
 
   const out = path.join(proj, 'out');
   const files = fs.existsSync(out) ? fs.readdirSync(out) : [];

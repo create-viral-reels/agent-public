@@ -48,9 +48,10 @@ test('studioArgs: bad style, lang, lenSec, voiceId and model are invalid_request
   for (const style of [undefined, '', 'Aurora', '../x', '-x', 'a b', 'a'.repeat(65), 5]) bad({ style }, /style/);
   for (const lang of ['fr', 'HI', '', 1]) bad({ style: 'x', lang }, /lang/);
   for (const lang of ['hinglish', 'hi', 'en']) assert.equal(studioArgs({ style: 'x', lang }).lang, lang);
-  for (const lenSec of [9, 91, 30.5, '30', 0, -10]) bad({ style: 'x', lenSec }, /lenSec/);
+  for (const lenSec of [9, 181, 30.5, '30', 0, -10]) bad({ style: 'x', lenSec }, /lenSec/);
   assert.equal(studioArgs({ style: 'x', lenSec: 10 }).lenSec, 10);
   assert.equal(studioArgs({ style: 'x', lenSec: 90 }).lenSec, 90);
+  assert.equal(studioArgs({ style: 'x', lenSec: 180 }).lenSec, 180);   // 3 min, the longest reel
   for (const voiceId of ['a-b', 'a b', 'x'.repeat(65), 12, '../k']) bad({ style: 'x', voiceId }, /voiceId/);
   assert.equal(studioArgs({ style: 'x', voiceId: 'AbC123' }).voiceId, 'AbC123');
   for (const model of ['gpt', 'Opus', 'claude-opus']) bad({ style: 'x', model }, /model/);

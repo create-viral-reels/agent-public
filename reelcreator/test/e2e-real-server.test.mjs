@@ -53,6 +53,8 @@ test('real SaaS: setup/login, pair, one real draft render end to end', { skip: !
     RC_KEYSTORE_DIR: path.join(tmp, 'keys'), RC_RENDER_WORKERS: '2' };
   const P = paths(env);
   initLog(P.logFile);
+  fs.mkdirSync(P.stateDir, { recursive: true });
+  fs.writeFileSync(path.join(P.stateDir, 'library-dir'), path.join(tmp, 'library'));   // never ~/Movies in a test
   const db = new Store(P.dbFile);
   let agent, run;
   try {

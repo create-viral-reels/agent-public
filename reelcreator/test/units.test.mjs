@@ -10,6 +10,7 @@ import { overall, makeArgs, sanitizeTitle, themeArgs, previewArgs, cleanBrand, c
 import { extractUrl, loginCommand } from '../lib/login.mjs';
 import { capsHash } from '../lib/caps.mjs';
 import { makeEnv } from './helpers.mjs';
+import { lenTimeoutMs, MAX_LEN_SEC } from '../lib/jobs/common.mjs';
 
 test('mask: bridge shapes, sk-ant, Bearer, rc_at_ and exact values', () => {
   _resetForTests();
@@ -100,6 +101,9 @@ test('render: overall() matches serve.mjs, args are validated', () => {
     '--name', 'reel', '--title', 'evil bTitle/b', '--voice-id', 'abc123', '--music', 'hype', '--draft', '--workers', '2']);
   assert.throws(() => makeArgs({ style: '../x' }, {}), /style/);
   assert.throws(() => makeArgs({ style: 'a', lenSec: 5 }, {}), /lenSec/);
+  assert.throws(() => makeArgs({ style: 'a', lenSec: 181 }, {}), /lenSec/);
+  const long = makeArgs({ style: 'a', lenSec: 180 }, { scriptFile: 's', projDir: 'p' });   // 3 min, the longest reel
+  assert.equal(long[long.indexOf('--len') + 1], '180');
   assert.throws(() => makeArgs({ style: 'a', voiceId: 'a b' }, {}), /voiceId/);
   assert.equal(sanitizeTitle('‮abc'), 'abc');
 });
@@ -163,4 +167,13 @@ test('render: lease brand -> --brand file (handle/cta re-checked), check summary
     { ok: false, score: 89, errors: ['e1'], warns: Array.from({ length: 10 }, (_, i) => `w${i}`) });
   assert.equal(checkSummary(undefined), null);
   assert.equal(checkSummary({ score: 'x' }), null);
+});
+
+test('lenTimeoutMs: up to 60 s the base timeout, a 3 min reel gets 3x', () => {
+  assert.equal(MAX_LEN_SEC, 180);
+  assert.equal(lenTimeoutMs(30 * 60_000, 15), 30 * 60_000);
+  assert.equal(lenTimeoutMs(30 * 60_000, 60), 30 * 60_000);
+  assert.equal(lenTimeoutMs(30 * 60_000, 90), 45 * 60_000);
+  assert.equal(lenTimeoutMs(30 * 60_000, 180), 90 * 60_000);
+  assert.equal(lenTimeoutMs(10 * 60_000, undefined), 10 * 60_000);
 });

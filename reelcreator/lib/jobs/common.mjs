@@ -54,3 +54,12 @@ export async function claudeLoop(ctx, spec, { preset, onRetry, onProgress, noWeb
   }
   throw new JobError('internal', 'Claude needed too many rounds.');
 }
+
+/** The longest reel (3 min). The API validates lenSec 15..180; the agent accepts 10..MAX_LEN_SEC. */
+export const MAX_LEN_SEC = 180;
+/** A render step timeout that grows with the reel: `baseMs` for a reel up to 60 s, then in proportion
+ *  (a 3-minute reel gets 3x). `baseMs` is the configured timeout (RC_RENDER_TIMEOUT_MS) or a step's own. */
+export function lenTimeoutMs(baseMs, lenSec) {
+  const n = Number.isFinite(+lenSec) && +lenSec > 0 ? +lenSec : 30;
+  return Math.round(baseMs * Math.max(1, n / 60));
+}
