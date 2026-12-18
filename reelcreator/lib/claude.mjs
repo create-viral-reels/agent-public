@@ -7,13 +7,17 @@ import { mask } from './mask.mjs';
 import { ClaudeLog } from './claudelog.mjs';
 
 export const MODELS = ['opus', 'sonnet', 'haiku'];
-export const PRESETS = ['ask', 'inspire', 'research', 'repair', 'studio'];
+export const PRESETS = ['ask', 'inspire', 'research', 'repair', 'studio', 'template'];
 export const MAX_PROMPT = 200_000;
 export const MAX_TIMEOUT_SEC = 600;
 // studio: Claude writes and checks a whole CVR Studio reel (scenes, stills, check), so it may take longer;
 // a Blender HD 3D template (3d-story) also previews and draft-renders its 3D shots (STYLE.md: 3D renders take time): 1 h
-export const MAX_TIMEOUT_SEC_BY = { studio: 3600 };
-export const DEFAULT_TIMEOUT_SEC = { ask: 300, inspire: 360, research: 300, repair: 120, studio: 1800 };
+// template: Claude writes a whole new template folder from a built-in one and renders its demo stills (template_create)
+export const MAX_TIMEOUT_SEC_BY = { studio: 3600, template: 2700 };
+export const DEFAULT_TIMEOUT_SEC = { ask: 300, inspire: 360, research: 300, repair: 120, studio: 1800, template: 2400 };
+export const STYLE_ID_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
+// Only these environment values reach a studio / template Claude run (and through it the studio commands it runs).
+const PASS_ENV = ['STUDIO_EXTRA_STYLES'];
 export const ASK_SYSTEM = 'You help an Instagram creator plan reels (ideas, hooks, scripts, captions, hashtags). '
   + 'Reply with only the requested output. No preface, no notes, no tool use.';
 
@@ -47,12 +51,28 @@ export function sanitizeSpec(spec, defaults = {}) {
   const t = Number.isFinite(+s.timeoutSec) && +s.timeoutSec > 0 ? +s.timeoutSec : DEFAULT_TIMEOUT_SEC[out.preset];
   out.timeoutSec = Math.min(MAX_TIMEOUT_SEC_BY[out.preset] ?? MAX_TIMEOUT_SEC, t);
   out.frames = s.frames === true;
+  if (out.preset === 'template') {   // the one style folder Claude may write (the agent sets it from the job, never Claude)
+    if (typeof s.styleId !== 'string' || !STYLE_ID_RE.test(s.styleId)) throw new JobError('invalid_request', 'template: styleId is missing');
+    out.styleId = s.styleId;
+  }
   return out;
 }
 
 // Every preset streams events (one JSON object per line) so the job's live log can show what Claude does; the
 // final answer is the `result` event. `--verbose` is required by the CLI for stream-json with -p.
 export const STREAM = ['--output-format', 'stream-json', '--verbose'];
+
+/**
+ * The one folder Claude may write: an Edit rule (it covers Write and Edit; a Write(...) rule is not matched for files).
+ * With the job folder known the rule is absolute ("//abs/path/**"): a "./" rule follows the shell's current folder, so
+ * after Claude runs `cd out/<id>` in Bash every later write was refused (found in a real template_create run).
+ */
+export function editRule(jobDir, rel) {
+  if (!jobDir) return `Edit(./${rel}/**)`;
+  let root = path.resolve(jobDir);
+  try { root = fs.realpathSync(root); } catch { /* not made yet: the plain path */ }
+  return `Edit(/${root}/${rel}/**)`;
+}
 
 /** Exact argv after the cvr-claude path (contract §7.1). */
 export function buildArgs(spec, { jobDir } = {}) {
@@ -85,10 +105,19 @@ export function buildArgs(spec, { jobDir } = {}) {
       // the HD shot renders stay with the agent. Note: a shot script is Python that Blender runs unsandboxed.
       a.push(...STREAM, '--setting-sources', '', '--append-system-prompt', spec.system,
         '--tools', 'Read,Write,Edit,Glob,Grep,Bash',
-        '--allowedTools', 'Read', 'Glob', 'Grep', 'Write(./videos/**)', 'Edit(./videos/**)',
+        '--allowedTools', 'Read', 'Glob', 'Grep', editRule(jobDir, 'videos'),
         'Bash(node studio/tools/studio.mjs stills:*)', 'Bash(node studio/tools/studio.mjs check:*)',
         'Bash(node studio/tools/studio.mjs styles:*)',
         'Bash(node studio/tools/studio.mjs blender render:*)', 'Bash(node studio/tools/studio.mjs blender check:*)', ...NO_WEB);
+      break;
+    case 'template':   // a new CVR Studio template (lib/jobs/template_create.mjs): cwd = the job folder. Read anywhere
+      // (frames/, the 52 templates in styles/, guide/, the engine in studio/), write only the new style folder ./out/<id>/,
+      // and only the studio commands that copy, check and preview a template. No web, no other commands.
+      a.push(...STREAM, '--setting-sources', '', '--append-system-prompt', spec.system,
+        '--tools', 'Read,Write,Edit,Glob,Grep,Bash',
+        '--allowedTools', 'Read', 'Glob', 'Grep', editRule(jobDir, `out/${spec.styleId}`),
+        'Bash(node studio/tools/studio.mjs check:*)', 'Bash(node studio/tools/studio.mjs stills:*)',
+        'Bash(node studio/tools/studio.mjs styles:*)', ...NO_WEB);
       break;
     default:
       throw new JobError('invalid_request', 'unknown preset');
@@ -216,6 +245,14 @@ function modelUsed(data, alias) {
   return used.find((m) => m.includes(alias)) || used[0] || alias;
 }
 
+/** studio / template runs: the job's workspace and the allowed extra values (ctx.env); nothing for other presets. */
+export function studioEnvFor(spec, ctx) {
+  if (spec.preset !== 'studio' && spec.preset !== 'template') return {};
+  const out = { STUDIO_WORKSPACE: ctx.jobDir };
+  for (const k of PASS_ENV) if (ctx.env && typeof ctx.env[k] === 'string' && ctx.env[k]) out[k] = ctx.env[k];
+  return out;
+}
+
 /**
  * Run one preset. ctx: {P, jobDir, signal, onSpawn(child), onProgress(stage,text,pct) for research, authCheck(),
  * onLog(kind, text) for the live log}. Returns {text, model, usage (parseUsage, or null), trace?}. Throws JobError
@@ -232,8 +269,8 @@ export async function runClaude(rawSpec, ctx) {
   let last = null;
   let resultEv = null;
   const r = await runProcess(P.cvrClaude, args, {
-    // studio: the studio commands Claude runs (stills, check) must use this job's workspace (engine studio/tools/paths.mjs)
-    cwd: ctx.jobDir, env: wrapperEnv({ BROWSER: 'true', ...(spec.preset === 'studio' ? { STUDIO_WORKSPACE: ctx.jobDir } : {}) }), input: spec.prompt,
+    // studio, template: the studio commands Claude runs (stills, check) must use this job's workspace (engine studio/tools/paths.mjs)
+    cwd: ctx.jobDir, env: wrapperEnv({ BROWSER: 'true', ...studioEnvFor(spec, ctx) }), input: spec.prompt,
     timeoutMs: spec.timeoutSec * 1000, signal: ctx.signal, onSpawn: ctx.onSpawn,
     onLine: (line) => {
       const s = line.trim();

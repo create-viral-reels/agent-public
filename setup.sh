@@ -607,8 +607,10 @@ write_wrappers() {
   # BROWSER passes through (contract §6): reelcreator sets BROWSER=true for "auth login" so the CLI prints the
   # sign-in URL instead of opening this Mac's browser. Unset by the caller -> empty, as before.
   # STUDIO_WORKSPACE passes through too: a CVR Studio reel job (lib/jobs/studio_render.mjs) runs Claude in its own workspace.
+  # STUDIO_EXTRA_STYLES too: a custom template (a render of one, or template_create making one) lives outside the engine.
   write_wrapper cvr-claude cd '$ROOT' '"$ROOT/claude/bin/claude"' '  BROWSER="${BROWSER:-}" \
-  STUDIO_WORKSPACE="${STUDIO_WORKSPACE:-}" \'
+  STUDIO_WORKSPACE="${STUDIO_WORKSPACE:-}" \
+  STUDIO_EXTRA_STYLES="${STUDIO_EXTRA_STYLES:-}" \'
   write_wrapper cvr-env cd '$ROOT' ''
   # The engine keeps its config (ElevenLabs key: state/elevenlabs.key) in CVR_HOME=ROOT/state.
   # CVR_ELEVENLABS_KEY is passed through only if the caller set it.

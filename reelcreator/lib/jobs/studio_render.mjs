@@ -17,6 +17,8 @@ import { runProcess, wrapperEnv, isExecutable } from '../env.mjs';
 import { runClaude, JobError } from '../claude.mjs';
 import { mask } from '../mask.mjs';
 import { cleanScript, cleanBrand, sanitizeTitle, finish } from './render.mjs';
+import { cleanKit, fetchKit, applyHostToReel, kitPrompt, MAX_KIT_CLIPS_USED } from './kit.mjs';
+import { cleanCustomStyle, ensureCustomStyle, CUSTOM_ID } from './custom_style.mjs';
 
 const STYLE_ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const LANGS = { hinglish: 'hinglish', hi: 'hi', en: 'en' };
@@ -24,9 +26,16 @@ const NAME = 'reel';
 
 export const studioDir = (P) => path.join(P.engineDir, 'studio');
 
-/** True when `style` is one of the CVR Studio templates installed on this Mac. */
-export function isStudioStyle(P, style) {
-  return !!P && typeof P.engineDir === 'string' && typeof style === 'string' && STYLE_ID.test(style) && fs.existsSync(path.join(studioDir(P), 'styles', style, 'style.json'));
+/**
+ * True when `style` is one of the CVR Studio templates installed on this Mac, or a custom template whose bundle comes
+ * with the lease (`customStyle` {id, ...} with id === style; the engine must be installed).
+ */
+export function isStudioStyle(P, style, customStyle = null) {
+  if (!P || typeof P.engineDir !== 'string' || typeof style !== 'string' || !STYLE_ID.test(style)) return false;
+  if (customStyle && typeof customStyle === 'object' && customStyle.id === style && CUSTOM_ID.test(style)) {
+    return fs.existsSync(path.join(studioDir(P), 'tools', 'studio.mjs'));
+  }
+  return fs.existsSync(path.join(studioDir(P), 'styles', style, 'style.json'));
 }
 
 // Blender HD 3D (templates with requires.blender, e.g. 3d-story). The same checks as `studio blender doctor`
@@ -109,8 +118,8 @@ export function studioArgs(d) {
 }
 
 /** What Claude is asked to do. Everything it needs is in the workspace; the user is not there to answer. */
-export function studioPrompt(a, { voiced, blender = false }) {
-  const S = `studio/styles/${a.style}`;
+export function studioPrompt(a, { voiced, blender = false, styleRel = null, kit = '' }) {
+  const S = styleRel || `studio/styles/${a.style}`;
   const P = `videos/${NAME}`;
   const B = `node studio/tools/studio.mjs blender`;
   const shots = !blender ? [] : [
@@ -142,13 +151,15 @@ export function studioPrompt(a, { voiced, blender = false }) {
     a.title ? `Title of the reel: ${a.title}.` : '',
     '',
     ...shots,
+    ...(kit ? [kit, ''] : []),
     `Write videos/${NAME}/scenes/index.js (more files in videos/${NAME}/scenes/ are fine). Then:`,
     `- Run: node studio/tools/studio.mjs stills videos/${NAME} <6-10 times in seconds>   and LOOK at videos/${NAME}/stills/sheet.jpg.`,
     `- Fix what looks wrong (overlaps, text outside the safe area, empty frames, frozen beats) and look again. At most 3 rounds.`,
     `- Run: node studio/tools/studio.mjs check videos/${NAME}   and fix its errors.`,
+    '- Bash allows only these studio commands, one per call: no && or ; chains, no cd, no other shell tools. Read files with the Read, Glob and Grep tools.',
     blender ? 'Do not render the reel, mix or export, and do not run any other studio command: the agent does that after you.'
       : 'Do not render, mix or export, and do not run any other studio command: the agent does that after you.',
-    'Never invent numbers, prices or results. Use no real brand logos or real people.',
+    kit ? 'Never invent numbers, prices or results.' : 'Never invent numbers, prices or results. Use no real brand logos or real people.',
     'When the reel is ready, reply with one line: DONE and the beat count.',
   ].filter((l) => l !== '').join('\n');
 }
@@ -156,7 +167,7 @@ export function studioPrompt(a, { voiced, blender = false }) {
 async function studio(ctx, ws, args, { extra = {}, timeoutMs, label } = {}) {
   const { P } = ctx;
   const r = await runProcess(path.join(P.nodeDir, 'node'), [path.join(ws, 'studio', 'tools', 'studio.mjs'), ...args], {
-    cwd: ws, env: studioEnv(P, ws, extra), timeoutMs: timeoutMs ?? ctx.t.renderTimeoutMs, signal: ctx.signal, onSpawn: ctx.onSpawn,
+    cwd: ws, env: studioEnv(P, ws, { ...(ctx.studioExtra || {}), ...extra }), timeoutMs: timeoutMs ?? ctx.t.renderTimeoutMs, signal: ctx.signal, onSpawn: ctx.onSpawn,
   });
   if (r.aborted) throw new JobError('canceled', 'Canceled.');
   if (r.timedOut) throw new JobError('timeout', `${label || args[0]} timed out.`);
@@ -177,14 +188,26 @@ export async function run(ctx) {
   if (!fs.existsSync(path.join(studioDir(P), 'node_modules', 'playwright', 'package.json'))) {
     throw new JobError('unavailable', 'The CVR Studio engine has no render tools yet. Run the agent setup again.');
   }
-  const st = JSON.parse(fs.readFileSync(path.join(studioDir(P), 'styles', a.style, 'style.json'), 'utf8'));
+  const kit = cleanKit(d.kit);
+  const custom = cleanCustomStyle(d.customStyle, a.style);
+  const log = (kind, text) => { if (typeof ctx.log === 'function') ctx.log(kind, text); };
+  // a custom template: its bundle is cached under <ROOT>/state/custom-styles and the engine finds it (STUDIO_EXTRA_STYLES)
+  let styleDirPath = path.join(studioDir(P), 'styles', a.style);
+  ctx.studioExtra = {};
+  if (custom) {
+    ctx.progress('new', 'Getting the custom template', 1);
+    const c = await ensureCustomStyle(P, custom, { signal: ctx.signal, log });
+    styleDirPath = c.dir;
+    ctx.studioExtra = { STUDIO_EXTRA_STYLES: c.extra };
+  }
+  if (!fs.existsSync(path.join(styleDirPath, 'style.json'))) throw new JobError('invalid_request', 'unknown style');
+  const st = JSON.parse(fs.readFileSync(path.join(styleDirPath, 'style.json'), 'utf8'));
   const blender = needsBlender(st);
   if (blender && !STUDIO_3D_ENABLED) throw new JobError('unavailable', `The template "${st.name}" is not available yet. Pick another template.`);
   if (blender) {
     const b = blenderStatus();
     if (!b.ok) throw new JobError('unavailable', `The template "${st.name}" needs Blender HD 3D, which is not ready on this Mac (${b.why}). Run the agent setup with --with-3d, or pick another template.`);
   }
-  const log = (kind, text) => { if (typeof ctx.log === 'function') ctx.log(kind, text); };
   const script = cleanScript(d.scriptText);
 
   // the workspace
@@ -192,6 +215,12 @@ export async function run(ctx) {
   fs.rmSync(ws, { recursive: true, force: true });
   fs.mkdirSync(path.join(ws, '.studio'), { recursive: true, mode: 0o700 });
   fs.symlinkSync(studioDir(P), path.join(ws, 'studio'));
+  let styleRel = null;
+  if (custom) {   // Claude reads the custom template at custom-styles/<id>/ (a link to the cached folder, never written)
+    fs.mkdirSync(path.join(ws, 'custom-styles'));
+    fs.symlinkSync(styleDirPath, path.join(ws, 'custom-styles', a.style));
+    styleRel = `custom-styles/${a.style}`;
+  }
   log('info', `CVR Studio: template ${a.style} (${st.name}), ${a.lenSec} s, ${a.lang}${a.voiceId ? ', ElevenLabs voice' : ''}${blender ? ', Blender HD 3D' : ''}`);
 
   ctx.progress('new', 'Preparing the template', 2);
@@ -200,6 +229,20 @@ export async function run(ctx) {
   fs.writeFileSync(path.join(proj, 'script.txt'), script, { mode: 0o600 });
   fs.rmSync(path.join(proj, 'scenes', '01-hook.js'), { force: true });   // the engine's starter scene: Claude writes index.js
 
+  // the project kit: files into assets/kit/, the host look into reel.json, up to 3 clips as footage
+  const footage = [];
+  if (kit) {
+    ctx.progress('new', 'Getting the project kit', 4);
+    await fetchKit(kit, proj, { signal: ctx.signal });
+    if (applyHostToReel(proj, kit.host)) log('info', 'Kit: host look set in reel.json');
+    for (const f of kit.files.filter((x) => x.kind === 'clip').slice(0, MAX_KIT_CLIPS_USED)) {
+      try {
+        await studio(ctx, ws, ['footage', 'add', NAME, path.join(proj, f.rel), '--name', f.name, '--to', '15'], { timeoutMs: 5 * 60_000, label: `footage ${f.name}` });
+        footage.push(f.name);
+      } catch (e) { if (e.type === 'canceled') throw e; log('warn', `Kit clip ${f.name} could not be added: ${e.message}`); }
+    }
+    log('info', `Kit: ${kit.files.length} file(s)${kit.host ? ', host look' : ''}${footage.length ? `, ${footage.length} clip(s) as footage` : ''}`);
+  }
   // voice (optional): the key goes to this one process only
   const key = ctx.secrets.elevenKey || '';
   let voiced = false;
@@ -215,9 +258,9 @@ export async function run(ctx) {
   // Claude writes the scenes from the template, and looks at them
   ctx.progress('compose', 'Claude is building the scenes from the template', 10);
   // a 3D template: Claude also writes, previews and draft-renders the Blender shots, so it gets the longer limit
-  const spec = { preset: 'studio', model: a.model, prompt: studioPrompt(a, { voiced, blender }), system: STUDIO_SYSTEM, timeoutSec: blender ? 3600 : 1800 };
+  const spec = { preset: 'studio', model: a.model, prompt: studioPrompt(a, { voiced, blender, styleRel, kit: kitPrompt(kit, a.style, { footage }) }), system: STUDIO_SYSTEM, timeoutSec: blender ? 3600 : 1800 };
   const r = await runClaude(spec, {
-    P, jobDir: ws, signal: ctx.signal, onSpawn: ctx.onSpawn, authCheck: ctx.authCheck,
+    P, jobDir: ws, env: ctx.studioExtra, signal: ctx.signal, onSpawn: ctx.onSpawn, authCheck: ctx.authCheck,
     onLog: (kind, text) => log(kind === 'tool' ? 'tool' : 'claude', String(text).split(ws).join('<ws>')),
   });
   if (r.usage) ctx.claudeUsage = r.usage;

@@ -10,6 +10,8 @@ export const JOB_SLOT = {
   claude_login: 'login', claude_logout: 'login', render_import: 'login',
   hf_render: 'render', motion_preview: 'render',   // HyperFrames (second renderer): lib/jobs/hf_render.mjs
   carousel_render: 'render',   // carousels: lib/jobs/carousel_render.mjs
+  kit_draw: 'claude',            // a kit image drawn by the engine: lib/jobs/kit_draw.mjs (server slot: claude)
+  template_create: 'render',     // a new template from a source reel: lib/jobs/template_create.mjs
 };
 export const ALLOWED_PLATFORMS = ['darwin-arm64', 'darwin-x64'];
 

@@ -106,10 +106,10 @@ test("claude preset 'studio': timeout default 1800, cap 3600, file and command l
   const at = args.indexOf('--allowedTools');
   assert.ok(at > 0);
   const allowed = args.slice(at + 1, args.findIndex((x, i) => i > at && x.startsWith('--')) >>> 0);
-  assert.ok(allowed.includes('Write(./videos/**)'));
+  assert.ok(allowed.includes(`Edit(/${fs.existsSync('/tmp/ws') ? fs.realpathSync('/tmp/ws') : '/tmp/ws'}/videos/**)`));
   assert.ok(allowed.some((x) => x === 'Bash(node studio/tools/studio.mjs stills:*)'));
   assert.ok(!allowed.some((x) => /^Bash\((?!node studio\/tools\/studio\.mjs )/.test(x)), 'only studio commands in Bash rules');
-  assert.ok(!allowed.some((x) => /^Write\((?!\.\/videos\/)/.test(x)), 'Write only in videos/');
+  assert.ok(!allowed.some((x) => /^(Write|Edit)\((?!\/\/.*\/videos\/\*\*\))/.test(x)), 'Edit only in videos/');
   const tools = args[args.indexOf('--tools') + 1];
   assert.doesNotMatch(tools, /WebSearch|WebFetch/);
   assert.ok(!allowed.includes('WebSearch') && !allowed.includes('WebFetch'));

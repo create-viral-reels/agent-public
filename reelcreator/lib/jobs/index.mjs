@@ -16,6 +16,8 @@ import * as renderImport from './render_import.mjs';
 import * as login from './claude_login.mjs';
 import * as hfRender from './hf_render.mjs';
 import * as carouselRender from './carousel_render.mjs';
+import * as kitDraw from './kit_draw.mjs';
+import * as templateCreate from './template_create.mjs';
 
 export const HANDLERS = {
   claude_ask: { run: claudeAsk.run },
@@ -28,6 +30,8 @@ export const HANDLERS = {
   hf_render: { run: hfRender.run, resume: hfRender.resume },              // HyperFrames: voice | compose | render
   motion_preview: { run: hfRender.runPreview, resume: hfRender.resume },  // a motion item's 4 s preview
   carousel_render: { run: carouselRender.run, resume: carouselRender.resume },   // carousels: engine `carousel` (BUILD-CONTRACT §14)
+  kit_draw: { run: kitDraw.run },                  // kit images: engine `studio draw` (KIT-AND-TEMPLATES-PLAN)
+  template_create: { run: templateCreate.run },    // a new template: Claude preset template + `studio check|demo`
 };
 
 export const MAX_LOG_LINES = 2000;   // per job run (contract §4.4)
