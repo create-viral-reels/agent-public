@@ -8,8 +8,9 @@
 # their Claude login are never read or changed.
 #
 # Usage:
-#   setup.sh install [--engine-dir <path> | --engine-url <url> --engine-sha256 <hex>]
-#                                              idempotent; safe to run again
+#   setup.sh install [--engine-dir <path> | --engine-url <url> --engine-sha256 <hex>] [--with-3d]
+#                                              idempotent; safe to run again. --with-3d (off by default): also the
+#                                              engine's Blender HD 3D kit for 3d-story (about 1 GB of free downloads)
 #   setup.sh status
 #   setup.sh claude <args…>                    run the isolated Claude (same as ROOT/bin/cvr-claude)
 #   setup.sh reel <args…>                      run the reel engine CLI (same as ROOT/bin/cvr-reel)
@@ -302,8 +303,11 @@ install_engine() {
       || die "engine source must contain cli.mjs, package.json and package-lock.json: $src"
     # Code and assets only: no dependencies, renders, user keys or scratch files. Excluded paths in the
     # destination (its node_modules, .cvr) are left alone by --delete.
+    # The CVR Studio engine (engine/studio, the reel templates) comes along: its demos may ship build/words.json.
     rsync -a --delete \
       --exclude '/node_modules/' --exclude '/.cvr/' --exclude '/.git/' --exclude '/scratch-env.sh' \
+      --exclude '/studio/node_modules/' --exclude '/.studio/' --exclude '/videos/' --exclude '/.claude/' \
+      --exclude '/STYLE GALLERY.html' --include '/studio/styles/*/demo/build/' \
       --exclude 'out/' --exclude 'build/' --exclude '/styles/*/check/' --exclude '.DS_Store' \
       "$src/" "$ENGINE/"
     printf '%s\n' "$label" > "$STATE/engine.source"
@@ -326,6 +330,20 @@ install_engine() {
     (cd "$ENGINE" && iso "$NODE_DIR/bin/npm" ci --omit=dev --no-fund --no-audit >/dev/null)
     printf '%s\n' "$lock" > "$STATE/engine.lock.sha256"
     ok "engine node_modules installed from package-lock.json"
+  fi
+  # The CVR Studio engine's own dependencies (playwright, three), from its lockfile. It uses the same Chromium below.
+  if [ -f "$ENGINE/studio/package-lock.json" ]; then
+    local block pblock=""
+    block="$(sha256_of "$ENGINE/studio/package-lock.json")-node$NODE_VERSION"
+    [ -f "$STATE/studio.deps.sha256" ] && pblock="$(cat "$STATE/studio.deps.sha256")"
+    if [ "$block" = "$pblock" ] && [ -f "$ENGINE/studio/node_modules/playwright/package.json" ]; then
+      ok "studio node_modules up to date"
+    else
+      info "npm ci --omit=dev --ignore-scripts (studio)"
+      (cd "$ENGINE/studio" && iso "$NODE_DIR/bin/npm" ci --omit=dev --ignore-scripts --no-fund --no-audit >/dev/null)
+      printf '%s\n' "$block" > "$STATE/studio.deps.sha256"
+      ok "studio node_modules installed from package-lock.json"
+    fi
   fi
 
   # Chromium headless shell at the exact revision playwright-core expects (reused when already present).
@@ -588,7 +606,9 @@ EOF
 write_wrappers() {
   # BROWSER passes through (contract §6): reelcreator sets BROWSER=true for "auth login" so the CLI prints the
   # sign-in URL instead of opening this Mac's browser. Unset by the caller -> empty, as before.
-  write_wrapper cvr-claude cd '$ROOT' '"$ROOT/claude/bin/claude"' '  BROWSER="${BROWSER:-}" \'
+  # STUDIO_WORKSPACE passes through too: a CVR Studio reel job (lib/jobs/studio_render.mjs) runs Claude in its own workspace.
+  write_wrapper cvr-claude cd '$ROOT' '"$ROOT/claude/bin/claude"' '  BROWSER="${BROWSER:-}" \
+  STUDIO_WORKSPACE="${STUDIO_WORKSPACE:-}" \'
   write_wrapper cvr-env cd '$ROOT' ''
   # The engine keeps its config (ElevenLabs key: state/elevenlabs.key) in CVR_HOME=ROOT/state.
   # CVR_ELEVENLABS_KEY is passed through only if the caller set it.
@@ -932,10 +952,34 @@ restart_rc_if_loaded() {
   fi
 }
 
+# Blender HD 3D (optional; the CVR Studio template 3d-story, lib/jobs/studio_render.mjs). The engine's own
+# `studio blender setup --yes` installs Blender 4.5 LTS, the MPFB add-on, the MakeHuman CC0 people packs and the
+# Poly Haven CC0 textures (about 1 GB of downloads, 1.3 GB on disk) in its per-user folders:
+#   ~/Library/Application Support/CVR Studio   (Blender.app, blender-assets; shared with the user's own engine copies)
+#   ~/Library/Application Support/Blender/4.5  (MPFB and its people packs: where Blender keeps add-ons on macOS)
+# A job finds them there (the agent's jobs see the same HOME). Not under ROOT: uninstall leaves them.
+# The engine's small settings file (blender.json: GPU, speed) goes to ROOT/state/studio-3d/.studio.
+studio_3d() {
+  mkdir -p "$STATE/studio-3d"
+  iso env STUDIO_WORKSPACE="$STATE/studio-3d" "$NODE_DIR/bin/node" "$ENGINE/studio/tools/studio.mjs" "$@"
+}
+
+install_3d() {
+  [ -f "$ENGINE/studio/tools/blender.mjs" ] || die "the engine has no CVR Studio Blender tools ($ENGINE/studio/tools/blender.mjs)"
+  info "studio blender setup --yes (10-40 minutes the first time, mostly download time; run install --with-3d again to continue)"
+  studio_3d blender setup --yes || die "the Blender HD 3D setup failed; run: $0 install --with-3d"
+  local out; out="$(studio_3d blender doctor 2>&1 | head -1 || true)"
+  case "$out" in
+    *✓*) ok "Blender HD 3D ready: ${out#*✓ }" ;;
+    *)   die "Blender HD 3D is not ready: ${out:-no answer}" ;;
+  esac
+}
+
 cmd_install() {
-  local edir="" eurl="" esum=""
+  local edir="" eurl="" esum="" with3d=0
   while [ $# -gt 0 ]; do
     case "$1" in
+      --with-3d)       with3d=1; shift ;;
       --engine-dir)    [ $# -ge 2 ] || die "--engine-dir needs a path"; edir="$2"; shift 2 ;;
       --engine-url)    [ $# -ge 2 ] || die "--engine-url needs a URL"; eurl="$2"; shift 2 ;;
       --engine-sha256) [ $# -ge 2 ] || die "--engine-sha256 needs a hex digest"; esum="$2"; shift 2 ;;
@@ -958,6 +1002,10 @@ cmd_install() {
   install_skill
   step "HyperFrames (second renderer)"
   install_hyperframes
+  if [ "$with3d" -eq 1 ]; then
+    step "Blender HD 3D (3d-story)"
+    install_3d
+  fi
   restart_serve_if_loaded
   restart_rc_if_loaded
   rm -rf "$TMP"/*.part 2>/dev/null || true
@@ -998,6 +1046,13 @@ cmd_status() {
     info "hyperframes: ${v:-broken} (telemetry off), chrome: $([ -x "$(cat "$HF_DIR/browser-path" 2>/dev/null)" ] && echo ok || echo missing), $(du -sh "$HF_DIR" 2>/dev/null | awk '{print $1}')"
   else
     info "hyperframes: not installed (run: $0 hyperframes-install)"
+  fi
+  if [ -f "$ENGINE/studio/tools/blender.mjs" ] && [ -x "$NODE_DIR/bin/node" ]; then
+    v="$(studio_3d blender doctor 2>/dev/null | head -1 || true)"
+    case "$v" in
+      *✓*) info "3D (Blender, 3d-story): ${v#*✓ }" ;;
+      *)   info "3D (Blender, 3d-story): not ready (optional; run: $0 install --with-3d)" ;;
+    esac
   fi
   if [ -f "$ENGINE/cli.mjs" ] && [ -x "$BIN/cvr-reel" ]; then
     # doctor prints JSON lines; show failed checks and the summary only.
@@ -1072,7 +1127,7 @@ main() {
     hyperframes-install) cmd_hyperframes_install ;;
     hf)        [ -x "$BIN/cvr-hf" ] || die "HyperFrames is not installed; run: $0 hyperframes-install"; exec "$BIN/cvr-hf" "$@" ;;
     pair)        cmd_reelcreator pair "$@" ;;
-    ""|-h|--help|help) sed -n '2,33p' "$0" | sed 's/^# \{0,1\}//' ;;
+    ""|-h|--help|help) sed -n '2,34p' "$0" | sed 's/^# \{0,1\}//' ;;
     *) die "unknown command: $cmd (install|status|claude|reel|serve|serve-install|serve-uninstall|uninstall|reelcreator-install|reelcreator-uninstall|reelcreator|pair|hyperframes-install|hf)" ;;
   esac
 }

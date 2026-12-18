@@ -7,6 +7,7 @@ import { JobError } from '../claude.mjs';
 import { mask } from '../mask.mjs';
 import * as L from '../log.mjs';
 import { cleanAsset, fetchAsset, IMAGE_EXT } from './assets.mjs';
+import * as studioRender from './studio_render.mjs';
 
 const LANGS = { hinglish: 'hi', hi: 'hi', en: 'en' };
 const MAX_SCRIPT = 8000;
@@ -225,6 +226,8 @@ export function cleanScript(s) {
 export async function run(ctx) {
   const { P, dir } = ctx;
   const d = ctx.data || {};
+  // a CVR Studio template: Claude builds the scenes from the template, the CVR Studio engine renders (studio_render.mjs)
+  if (d.preview !== true && studioRender.isStudioStyle(P, d.style)) return studioRender.run(ctx);
   if (!isExecutable(P.cvrReel)) throw new JobError('unavailable', 'The reel engine is not installed on this Mac.');
   if (d.preview === true) return runPreview(ctx);
   const scriptFile = path.join(dir, 'script.txt');

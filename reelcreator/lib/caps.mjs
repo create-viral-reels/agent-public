@@ -7,12 +7,14 @@ import { execFileSync } from 'node:child_process';
 import { AGENT_VERSION, SLOTS } from './config.mjs';
 import { runProcess, wrapperEnv, isExecutable } from './env.mjs';
 import { claudeVersion } from './claude.mjs';
+import { blenderStatus, STUDIO_3D_ENABLED } from './jobs/studio_render.mjs';
 
 function sysctl(name) {
   try { return execFileSync('/usr/sbin/sysctl', ['-n', name], { encoding: 'utf8' }).trim(); } catch { return null; }
 }
 
-export function engineInfo(P) {
+/** `blender3d()`: is Blender HD 3D usable (tests inject it; default: switched on and ready on this Mac). */
+export function engineInfo(P, { blender3d = () => STUDIO_3D_ENABLED && blenderStatus().ok } = {}) {
   const cli = path.join(P.engineDir, 'cli.mjs');
   let version = null;
   try { version = JSON.parse(fs.readFileSync(path.join(P.engineDir, 'package.json'), 'utf8')).version || null; } catch { /* missing */ }
@@ -22,6 +24,19 @@ export function engineInfo(P) {
     const d = path.join(P.engineDir, 'styles');
     styles = fs.readdirSync(d).filter((x) => /^[a-z0-9][a-z0-9-]{0,63}$/.test(x) && fs.existsSync(path.join(d, x, 'style.json'))).sort();
   } catch { /* no styles */ }
+  try {   // the CVR Studio reel templates (lib/jobs/studio_render.mjs); a template that needs Blender only when Blender is ready
+    const b = path.join(P.engineDir, 'studio', 'styles');
+    if (fs.existsSync(path.join(P.engineDir, 'studio', 'node_modules', 'playwright', 'package.json'))) {
+      let blender;
+      for (const x of fs.readdirSync(b)) {
+        if (!/^[a-z0-9][a-z0-9-]{0,63}$/.test(x) || styles.includes(x)) continue;
+        let st; try { st = JSON.parse(fs.readFileSync(path.join(b, x, 'style.json'), 'utf8')); } catch { continue; }
+        if (st.requires && st.requires.blender) { blender ??= !!blender3d(); if (!blender) continue; }
+        styles.push(x);
+      }
+      styles.sort();
+    }
+  } catch { /* no CVR Studio engine */ }
   return { installed, version, styles };
 }
 

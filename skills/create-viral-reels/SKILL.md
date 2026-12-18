@@ -10,6 +10,9 @@ You make reels with our own engine through one command, `cvr-reel` (on PATH insi
 `~/Library/Application Support/CreateViralReels/bin/cvr-reel`). Every command prints **JSON lines**. Never install
 anything, never download fonts, music, images or browsers: everything the engine needs is already local.
 
+Note: the 52 reel templates in the panel (CVR Studio, `engine/studio`) do not use `cvr-reel make`. The Mac
+agent renders them with its own render job. `cvr-reel styles` lists only the styles of our own engine.
+
 Engine docs if you need detail: `~/Library/Application Support/CreateViralReels/engine/` - `README.md`,
 `docs/REEL-SPEC.md` (reel.json + script format), `styles/<id>/STYLE.md` (each style's layouts and tips).
 

@@ -7,10 +7,13 @@ import { mask } from './mask.mjs';
 import { ClaudeLog } from './claudelog.mjs';
 
 export const MODELS = ['opus', 'sonnet', 'haiku'];
-export const PRESETS = ['ask', 'inspire', 'research', 'repair'];
+export const PRESETS = ['ask', 'inspire', 'research', 'repair', 'studio'];
 export const MAX_PROMPT = 200_000;
 export const MAX_TIMEOUT_SEC = 600;
-export const DEFAULT_TIMEOUT_SEC = { ask: 300, inspire: 360, research: 300, repair: 120 };
+// studio: Claude writes and checks a whole CVR Studio reel (scenes, stills, check), so it may take longer;
+// a Blender HD 3D template (3d-story) also previews and draft-renders its 3D shots (STYLE.md: 3D renders take time): 1 h
+export const MAX_TIMEOUT_SEC_BY = { studio: 3600 };
+export const DEFAULT_TIMEOUT_SEC = { ask: 300, inspire: 360, research: 300, repair: 120, studio: 1800 };
 export const ASK_SYSTEM = 'You help an Instagram creator plan reels (ideas, hooks, scripts, captions, hashtags). '
   + 'Reply with only the requested output. No preface, no notes, no tool use.';
 
@@ -42,7 +45,7 @@ export function sanitizeSpec(spec, defaults = {}) {
   out.prompt = s.prompt;
   out.system = typeof s.system === 'string' ? s.system.slice(0, 50_000) : (out.preset === 'ask' ? ASK_SYSTEM : '');
   const t = Number.isFinite(+s.timeoutSec) && +s.timeoutSec > 0 ? +s.timeoutSec : DEFAULT_TIMEOUT_SEC[out.preset];
-  out.timeoutSec = Math.min(MAX_TIMEOUT_SEC, t);
+  out.timeoutSec = Math.min(MAX_TIMEOUT_SEC_BY[out.preset] ?? MAX_TIMEOUT_SEC, t);
   out.frames = s.frames === true;
   return out;
 }
@@ -75,6 +78,17 @@ export function buildArgs(spec, { jobDir } = {}) {
       break;
     case 'repair':
       a.push(...STREAM, '--tools', '', '--setting-sources', '', '--append-system-prompt', spec.system, ...NO_WEB);
+      break;
+    case 'studio':   // a CVR Studio reel (lib/jobs/studio_render.mjs): cwd = the job's workspace. Files in videos/ only,
+      // and only the studio commands that look at a reel (stills, check); render, mix and export stay with the agent.
+      // A Blender template (3d-story) also needs `blender render` (shot previews and draft shots) and `blender check`;
+      // the HD shot renders stay with the agent. Note: a shot script is Python that Blender runs unsandboxed.
+      a.push(...STREAM, '--setting-sources', '', '--append-system-prompt', spec.system,
+        '--tools', 'Read,Write,Edit,Glob,Grep,Bash',
+        '--allowedTools', 'Read', 'Glob', 'Grep', 'Write(./videos/**)', 'Edit(./videos/**)',
+        'Bash(node studio/tools/studio.mjs stills:*)', 'Bash(node studio/tools/studio.mjs check:*)',
+        'Bash(node studio/tools/studio.mjs styles:*)',
+        'Bash(node studio/tools/studio.mjs blender render:*)', 'Bash(node studio/tools/studio.mjs blender check:*)', ...NO_WEB);
       break;
     default:
       throw new JobError('invalid_request', 'unknown preset');
@@ -218,7 +232,8 @@ export async function runClaude(rawSpec, ctx) {
   let last = null;
   let resultEv = null;
   const r = await runProcess(P.cvrClaude, args, {
-    cwd: ctx.jobDir, env: wrapperEnv({ BROWSER: 'true' }), input: spec.prompt,
+    // studio: the studio commands Claude runs (stills, check) must use this job's workspace (engine studio/tools/paths.mjs)
+    cwd: ctx.jobDir, env: wrapperEnv({ BROWSER: 'true', ...(spec.preset === 'studio' ? { STUDIO_WORKSPACE: ctx.jobDir } : {}) }), input: spec.prompt,
     timeoutMs: spec.timeoutSec * 1000, signal: ctx.signal, onSpawn: ctx.onSpawn,
     onLine: (line) => {
       const s = line.trim();

@@ -2,7 +2,7 @@
 
 The Mac agent for [Create Viral Reels](https://github.com/create-viral-reels/saas). It runs on the creator's
 Mac, pairs with a Create Viral Reels server and does the work that needs the creator's own machine and Claude
-login: rendering reels and carousels with our engine, HyperFrames renders, Claude jobs (research, inspiration,
+login: rendering reels (CVR Studio templates) and carousels with our engine, HyperFrames renders, Claude jobs (research, inspiration,
 scripts) and uploads back to the server.
 
 | Path | What it is |
@@ -66,6 +66,23 @@ bash setup.sh uninstall               # remove the whole runtime folder
 installed with `npm ci` from `hyperframes/package-lock.json`, pinned to one version, with its own Chrome build
 under the runtime folder. Its telemetry, update checks, automatic installs and skill installs are switched off in
 the wrapper `setup.sh` writes (`HYPERFRAMES_NO_TELEMETRY=1`, `DO_NOT_TRACK=1`, …).
+
+## CVR Studio reel templates
+
+The 52 reel templates come from the CVR Studio engine in the SaaS repo (`engine/studio`).
+`install` copies it with the engine and runs `npm ci --ignore-scripts` in it.
+
+- **Detection**: a render job whose style has `<ROOT>/engine/studio/styles/<id>/style.json` goes to
+  `reelcreator/lib/jobs/studio_render.mjs`. Other styles use our engine (`cvr-reel`).
+- **Workspace**: each job gets `<job>/ws` (`STUDIO_WORKSPACE`), with a link `studio -> <ROOT>/engine/studio`.
+- **Steps**: `studio new`, the script, the voice (only with a voice and an ElevenLabs key), Claude writes
+  `scenes/index.js` from the template demo, then `studio render --final`, `studio export` and the upload
+  (`video.mp4`, `cover.jpg`, `captions.srt`).
+- **Claude preset `studio`**: Claude runs in the job workspace. It can write only in `videos/`. It can run only
+  `studio stills`, `studio check` and `studio styles`. It has no web access. Render, mix and export stay with the agent.
+  The ElevenLabs key goes only to the voice step, never to Claude.
+- **Limits**: themes, overrides and the logo mark do not apply to templates.
+- **3D**: `3d-story` needs Blender. The agent reports it in its styles only when Blender is installed.
 
 ## Tests
 
