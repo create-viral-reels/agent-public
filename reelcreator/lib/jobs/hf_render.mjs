@@ -30,6 +30,7 @@ import { makeArgs, cleanScript } from './render.mjs';
 import { fetchAssetList } from './assets.mjs';
 import * as L from '../log.mjs';
 import { keepJobCopy } from '../library.mjs';
+import { makeReelFiles } from '../encode.mjs';
 
 const say = (ctx, kind, text) => { if (typeof ctx.log === 'function') ctx.log(kind, text); };
 
@@ -320,16 +321,20 @@ async function renderComposition(ctx, { videoName, coverName, coverKind = 'cover
   }
   const info = await probeMedia(P, out, ctx.signal);
   const video = path.join(dir, videoName);
-  fs.rmSync(video, { force: true });
-  try { fs.linkSync(out, video); } catch { fs.copyFileSync(out, video); }
+  // a reel: video.mp4 (Instagram master) + preview.mp4 (panel), each encoded once from out.mp4 (lib/encode.mjs)
+  const enc = videoName === 'video.mp4' ? await makeReelFiles(ctx, out, dir) : null;
+  if (!enc) {
+    fs.rmSync(video, { force: true });
+    try { fs.linkSync(out, video); } catch { fs.copyFileSync(out, video); }
+  }
   const t = Math.min(1.5, Math.max(0, (info.durationSec || 2) / 2));
   const cv = await runProcess(P.ffmpeg, ['-nostdin', '-hide_banner', '-y', '-v', 'error', '-ss', String(t), '-i', video, '-frames:v', '1', '-q:v', '3', path.join(dir, coverName)],
     { env: wrapperEnv(), timeoutMs: 60_000, signal: ctx.signal, onSpawn: ctx.onSpawn, cwd: dir });
   if (cv.code !== 0) say(ctx, 'warn', 'ffmpeg could not take the cover still');
   fs.rmSync(proj, { recursive: true, force: true });
   const meta = { mode: 'render', durationSec: info.durationSec, sizeBytes: fs.statSync(video).size, width: info.width, height: info.height,
-    hasAudio: info.hasAudio, warnings: chk.warnings.length,
-    files: [[videoName, 'video', 'video/mp4'], [coverName, coverKind, 'image/jpeg']] };
+    hasAudio: info.hasAudio, warnings: chk.warnings.length, ...(enc && enc.previewBytes ? { previewBytes: enc.previewBytes } : {}),
+    files: [[videoName, 'video', 'video/mp4'], ...(enc && enc.preview ? [[enc.preview, 'preview', 'video/mp4']] : []), [coverName, coverKind, 'image/jpeg']] };
   if (info.width !== W || info.height !== H) say(ctx, 'warn', `HyperFrames rendered ${info.width}×${info.height}, expected ${W}×${H}`);
   fs.writeFileSync(path.join(dir, 'result.json'), JSON.stringify(meta), { mode: 0o600 });
   say(ctx, 'result', `HyperFrames rendered ${meta.durationSec ?? '?'} s, ${(meta.sizeBytes / 1048576).toFixed(1)} MB, ${info.width}×${info.height}${info.hasAudio ? ', with sound' : ', silent'}`);

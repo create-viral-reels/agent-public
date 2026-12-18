@@ -208,7 +208,11 @@ test('render: engine make, progress mapping, multipart upload, complete, key onl
     data: { style: 'headline-slam', scriptText: 'Line one.\r\n\r\nLine two.', lang: 'hinglish', lenSec: 15, draft: true, voiceId: 'abc', title: 'T' } });
   const j = await jobDone(S, id);
   assert.equal(j.status, 'succeeded', JSON.stringify(j.fail));
-  assert.deepEqual(j.result, { durationSec: 15.2, sizeBytes: 2.5 * 1024 * 1024, width: 540, height: 960 });
+  // the render (2.5 MiB) is encoded once into the Instagram master (fake: 1/2) and the panel preview (fake: 1/10)
+  assert.deepEqual(j.result, { durationSec: 15.2, sizeBytes: 1.25 * 1024 * 1024, previewBytes: 262144, width: 540, height: 960 });
+  const enc = E.ffCalls().filter((c) => c.tool === 'ffmpeg' && c.args.includes('-c:v'));
+  assert.deepEqual(enc.map((c) => path.basename(c.args.at(-1))), ['video.part.mp4', 'preview.part.mp4']);
+  assert.ok(enc.every((c) => path.basename(c.args[c.args.indexOf('-i') + 1]) === 'render.mp4'), 'both from the render output');
   const call = E.reelCalls()[0];
   assert.equal(call.keySha, crypto.createHash('sha256').update(ELEVEN).digest('hex'));
   assert.equal(call.script, 'Line one.\n\nLine two.');
@@ -219,8 +223,8 @@ test('render: engine make, progress mapping, multipart upload, complete, key onl
   assert.equal(j.progress.at(-1).stage, 'uploading');
   const files = [...S.st.files.values()].filter((f) => f.jobId === id);
   assert.deepEqual(files.map((f) => [f.name, f.kind, f.method, f.status]).sort(),
-    [['captions.srt', 'srt', 'put', 'ready'], ['cover.jpg', 'cover', 'put', 'ready'], ['video.mp4', 'video', 'multipart', 'ready']]);
-  assert.equal(S.st.s3Puts.filter((p) => p.key.endsWith('video.mp4')).length, 3, '3 parts of 1 MiB');
+    [['captions.srt', 'srt', 'put', 'ready'], ['cover.jpg', 'cover', 'put', 'ready'], ['preview.mp4', 'preview', 'put', 'ready'], ['video.mp4', 'video', 'multipart', 'ready']]);
+  assert.equal(S.st.s3Puts.filter((p) => p.key.endsWith('video.mp4')).length, 2, '2 parts of 1 MiB');
   await S.waitFor(() => !fs.existsSync(path.join(E.P.jobsDir, id)), 3000, 'work dir removed after upload');
   assert.ok(!S.allRequestText().includes(ELEVEN));
   assert.ok(!E.logText().includes(ELEVEN));

@@ -17,6 +17,7 @@ import { runProcess, wrapperEnv, isExecutable } from '../env.mjs';
 import { runClaude, JobError, addUsage } from '../claude.mjs';
 import { mask } from '../mask.mjs';
 import { cleanScript, cleanBrand, sanitizeTitle, finish } from './render.mjs';
+import { makeReelFiles } from '../encode.mjs';
 import { MAX_LEN_SEC, lenTimeoutMs, lenTimeoutSec } from './common.mjs';
 import { cleanKit, fetchKit, applyHostToReel, kitPrompt, missingCharacters, BRAND_GUIDE, MAX_KIT_CLIPS_USED } from './kit.mjs';
 import { cleanCustomStyle, ensureCustomStyle, CUSTOM_ID } from './custom_style.mjs';
@@ -322,13 +323,16 @@ export async function run(ctx) {
   const files = fs.existsSync(out) ? fs.readdirSync(out) : [];
   const pick = (re) => { const f = files.find((x) => re.test(x)); return f ? path.join(out, f) : null; };
   const src = { video: pick(/^reel\.mp4$/) || pick(/\.mp4$/), srt: pick(/\.srt$/), cover: pick(/cover.*\.jpg$|\.jpg$/) };
-  for (const [k, name] of [['video', 'video.mp4'], ['cover', 'cover.jpg'], ['srt', 'captions.srt']]) {
+  for (const [k, name] of [['video', 'render.mp4'], ['cover', 'cover.jpg'], ['srt', 'captions.srt']]) {
     if (!src[k]) continue;
     const dst = path.join(dir, name); fs.rmSync(dst, { force: true });
     try { fs.linkSync(src[k], dst); } catch { fs.copyFileSync(src[k], dst); }
   }
-  if (!fs.existsSync(path.join(dir, 'video.mp4'))) throw new JobError('internal', 'The CVR Studio engine wrote no video file.');
-  const meta = { durationSec: await probeDuration(P, path.join(dir, 'video.mp4')), sizeBytes: fs.statSync(path.join(dir, 'video.mp4')).size, width: 1080, height: 1920 };
+  if (!fs.existsSync(path.join(dir, 'render.mp4'))) throw new JobError('internal', 'The CVR Studio engine wrote no video file.');
+  const enc = await makeReelFiles(ctx, path.join(dir, 'render.mp4'), dir);   // video.mp4 (Instagram) + preview.mp4 (panel)
+  fs.rmSync(path.join(dir, 'render.mp4'), { force: true });
+  const meta = { durationSec: await probeDuration(P, path.join(dir, 'video.mp4')), sizeBytes: enc.videoBytes,
+    ...(enc.previewBytes ? { previewBytes: enc.previewBytes } : {}), width: 1080, height: 1920 };
   fs.writeFileSync(path.join(dir, 'result.json'), JSON.stringify(meta), { mode: 0o600 });
   log('result', `Rendered ${meta.durationSec != null ? `${meta.durationSec} s, ` : ''}${(meta.sizeBytes / 1048576).toFixed(1)} MB (${st.name})`);
   fs.rmSync(ws, { recursive: true, force: true });

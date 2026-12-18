@@ -10,10 +10,14 @@ import { cleanAsset, fetchAsset, IMAGE_EXT } from './assets.mjs';
 import * as studioRender from './studio_render.mjs';
 import { MAX_LEN_SEC, lenTimeoutMs } from './common.mjs';
 import { keepJobCopy } from '../library.mjs';
+import { makeReelFiles } from '../encode.mjs';
 
 const LANGS = { hinglish: 'hi', hi: 'hi', en: 'en' };
 const MAX_SCRIPT = 8000;
-export const OUTPUTS = [['video', 'video.mp4', 'video/mp4'], ['cover', 'cover.jpg', 'image/jpeg'], ['srt', 'captions.srt', 'application/x-subrip']];
+// video.mp4 = the Instagram master, preview.mp4 = the small panel copy (lib/encode.mjs); both made from render.mp4
+export const OUTPUTS = [['video', 'video.mp4', 'video/mp4'], ['preview', 'preview.mp4', 'video/mp4'], ['cover', 'cover.jpg', 'image/jpeg'], ['srt', 'captions.srt', 'application/x-subrip']];
+/** The engine's reel → the job dir: video → render.mp4 (encoded into video.mp4 + preview.mp4), cover, srt. */
+const ENGINE_OUT = [['video', 'render.mp4'], ['cover', 'cover.jpg'], ['srt', 'captions.srt']];
 const STAGE_TEXT = { new: 'Preparing scenes', voice: 'Recording the voice-over', render: 'Rendering', export: 'Exporting' };
 
 /** Copy of serve.mjs overall(): new 0-5, voice 5-15, render 15-92, export 92-99. */
@@ -275,17 +279,19 @@ export async function run(ctx) {
     const why = engineErr || `engine exited ${r.code ?? r.signal}${tail ? ': ' + tail : ''}`;
     throw new JobError('internal', mask(why).split(dir).join('<job>').slice(0, 500));
   }
-  for (const [key2, name] of OUTPUTS) {
+  for (const [key2, name] of ENGINE_OUT) {
     const src = result[key2];
     if (!src || !fs.existsSync(src)) continue;
     const dst = path.join(dir, name);
     fs.rmSync(dst, { force: true });
     try { fs.linkSync(src, dst); } catch { fs.copyFileSync(src, dst); }
   }
-  if (!fs.existsSync(path.join(dir, 'video.mp4'))) throw new JobError('internal', 'The engine reported success but wrote no video file.');
+  if (!fs.existsSync(path.join(dir, 'render.mp4'))) throw new JobError('internal', 'The engine reported success but wrote no video file.');
   fs.rmSync(path.join(projDir, 'build'), { recursive: true, force: true });
+  const enc = await makeReelFiles(ctx, path.join(dir, 'render.mp4'), dir);
+  fs.rmSync(path.join(dir, 'render.mp4'), { force: true });
   const meta = {
-    durationSec: result.duration ?? null, sizeBytes: fs.statSync(path.join(dir, 'video.mp4')).size,
+    durationSec: result.duration ?? null, sizeBytes: enc.videoBytes, ...(enc.previewBytes ? { previewBytes: enc.previewBytes } : {}),
     width: result.width ?? null, height: result.height ?? null,
   };
   const check = checkSummary(result.check);
@@ -304,7 +310,8 @@ export async function finish(ctx, meta) {
   const files = OUTPUTS.filter(([, name]) => fs.existsSync(path.join(dir, name)))
     .map(([kind, name, contentType]) => ({ name, kind, path: path.join(dir, name), contentType }));
   await ctx.upload(files);
-  await ctx.complete({ durationSec: m.durationSec, sizeBytes: m.sizeBytes, width: m.width, height: m.height, ...(m.check ? { check: m.check } : {}) });
+  await ctx.complete({ durationSec: m.durationSec, sizeBytes: m.sizeBytes, ...(m.previewBytes ? { previewBytes: m.previewBytes } : {}),
+    width: m.width, height: m.height, ...(m.check ? { check: m.check } : {}) });
   await keepJobCopy(ctx, files);   // the Mac's reel library (lib/library.mjs); never fails the job
   ctx.removeWorkDir();
 }

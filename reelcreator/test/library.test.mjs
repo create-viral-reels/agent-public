@@ -10,7 +10,7 @@ import { libraryDir } from '../lib/config.mjs';
 const NOW = new Date(2026, 11, 18, 10, 30);   // local 2026-12-18
 function tmp() { return fs.mkdtempSync(path.join(os.tmpdir(), 'rc-lib-')); }
 function job(dir, kinds = ['video', 'cover', 'srt']) {
-  const names = { video: 'video.mp4', cover: 'cover.jpg', srt: 'captions.srt' };
+  const names = { video: 'video.mp4', preview: 'preview.mp4', cover: 'cover.jpg', srt: 'captions.srt' };
   return kinds.map((k) => { const p = path.join(dir, names[k]); fs.writeFileSync(p, `${k}-data`, { mode: 0o600 }); return { kind: k, path: p, name: names[k] }; });
 }
 
@@ -95,4 +95,13 @@ test('keepCopy: never throws, logs a warning when the folder cannot be written',
   // a throwing logger does not break it either
   assert.equal(await keepCopy({ title: 'T', files: job(src), root: f, log: () => { throw new Error('x'); } }), null);
   fs.chmodSync(ro, 0o700);
+});
+
+test('keepCopy: keeps the Instagram master only, never the panel preview', async () => {
+  const root = path.join(tmp(), 'lib'), src = tmp();
+  const files = job(src, ['preview', 'video', 'cover', 'srt']);   // the preview first: it must not win
+  const a = await keepCopy({ projectName: 'P', title: 'Hook', files, root, now: NOW });
+  assert.equal(fs.readFileSync(a, 'utf8'), 'video-data');
+  assert.deepEqual(fs.readdirSync(path.join(root, 'P')).sort(), ['2026-12-18 Hook.jpg', '2026-12-18 Hook.mp4', '2026-12-18 Hook.srt']);
+  assert.equal(await keepCopy({ projectName: 'P', title: 'Only preview', files: job(tmp(), ['preview']), root, now: NOW }), null);
 });
