@@ -251,7 +251,7 @@ test('story characters: cleanKit keeps poses whose file is in the kit, kitPrompt
       { key: 'hanuman', name: 'Hanuman', look: 'orange-red fur; golden crown; gada', poses: { standing: 'char-hanuman-standing.png', thinking: 'char-hanuman-thinking.png', pointing: 'char-hanuman-pointing.png' } },
       { key: 'shiv', name: 'Shiv', look: '', poses: { standing: 'not-in-kit.png' } },   // no file → left out
     ] });
-  assert.deepEqual(kit.characters, [{ key: 'hanuman', name: 'Hanuman', look: 'orange-red fur; golden crown; gada', poses: { standing: 'char-hanuman-standing.png', thinking: 'char-hanuman-thinking.png' } }]);
+  assert.deepEqual(kit.characters, [{ key: 'hanuman', name: 'Hanuman', look: 'orange-red fur; golden crown; gada', poses: { standing: 'char-hanuman-standing.png', thinking: 'char-hanuman-thinking.png' }, labels: { standing: 'standing', thinking: 'thinking' } }]);
   for (const x of kit.files) x.rel = `assets/kit/${x.file}`;
   const p = kitPrompt(kit, 'aurora-glass');
   assert.match(p, /Characters: Hanuman \(orange-red fur; golden crown; gada\) — images: standing: assets\/kit\/char-hanuman-standing\.png, thinking: assets\/kit\/char-hanuman-thinking\.png; show them with ui\.img in the scenes where they act\./);
@@ -263,6 +263,25 @@ test('story characters: cleanKit keeps poses whose file is in the kit, kitPrompt
   // kit_draw draws a character pose like a prop: one SVG, 1024x1024
   assert.deepEqual(drawArgs({ what: 'character', key: 'hanuman', pose: 'standing' }), { what: 'character', host: null });
   assert.deepEqual(drawCommand('character', { svgFile: 'k.svg', out: 'k.png' }), ['draw', 'svg', 'k.svg', '--out', 'k.png', '--size', '1024x1024']);
+});
+
+test('Brand kit v2: any pose keys with labels, brand fonts as @font-face rules', () => {
+  const f = (name, kind = 'character', ext = 'png') => ({ name, kind, url: `https://s/${name}`, ext });
+  const kit = cleanKit({ host: null,
+    files: [f('char-karna-giving-armour'), f('char-karna-standing'), f('poppins-400-latin-ab12cd34', 'font', 'woff2'), f('bad-font', 'font', 'woff2')],
+    characters: [{ key: 'karna', name: 'Karna', look: 'gold armour', poses: { 'giving-armour': 'char-karna-giving-armour.png', standing: 'char-karna-standing.png', 'Bad Key': 'char-karna-standing.png' },
+      poseLabels: { 'giving-armour': 'Giving his armour' } }],
+    fonts: [{ role: 'heading', family: 'Poppins', faces: [{ file: 'poppins-400-latin-ab12cd34.woff2', weight: 400, style: 'normal', unicodeRange: 'U+0000-00FF, U+0131' }, { file: 'missing.woff2', weight: 700 }] }] });
+  assert.deepEqual(kit.characters[0].poses, { 'giving-armour': 'char-karna-giving-armour.png', standing: 'char-karna-standing.png' });
+  assert.deepEqual(kit.characters[0].labels, { 'giving-armour': 'Giving his armour', standing: 'standing' });
+  assert.deepEqual(kit.fonts, [{ role: 'heading', family: 'Poppins', faces: [{ file: 'poppins-400-latin-ab12cd34.woff2', weight: 400, style: 'normal', unicodeRange: 'U+0000-00FF, U+0131' }] }]);
+  for (const x of kit.files) x.rel = `assets/kit/${x.file}`;
+  const p = kitPrompt(kit, 'aurora-glass');
+  assert.match(p, /images: Giving his armour: assets\/kit\/char-karna-giving-armour\.png, standing: assets\/kit\/char-karna-standing\.png/);
+  assert.match(p, /@font-face \{ font-family: "Poppins"; src: url\("assets\/kit\/poppins-400-latin-ab12cd34\.woff2"\); font-weight: 400; font-style: normal; unicode-range: U\+0000-00FF, U\+0131; \}/);
+  assert.doesNotMatch(p, /poppins-400-latin-ab12cd34\.woff2 \(font\)/);   // fonts are not listed as images
+  assert.throws(() => cleanKit({ files: [f('x', 'font', 'png')] }), (e) => e.type === 'invalid_request');
+  assert.throws(() => cleanKit({ files: [f('a')], fonts: [{ role: 'title', family: 'X', faces: [] }] }), (e) => e.type === 'invalid_request');
 });
 
 test('kit_draw: registered like other jobs, checked input, engine command lines', () => {

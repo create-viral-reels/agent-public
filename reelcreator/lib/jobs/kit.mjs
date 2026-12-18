@@ -1,7 +1,9 @@
 // The project kit (docs/KIT-AND-TEMPLATES-PLAN.md in the SaaS repo, "Studio renders use the kit"): a studio render
 // lease may carry data.kit = {host:{skin,hair,hairStyle,top,top2,glasses,beard,lips}|null, files:[{name, kind, url, ext}],
-// characters?:[{key, name, look, poses:{standing|pointing|thinking: "<file name>"}}]} (story characters, IDEA-WIZARD-PLAN.md
-// "Server contract: characters": each pose file is one of the files).
+// characters?:[{key, name, look, poses:{<poseKey>: "<file name>"}, poseLabels?:{<poseKey>: label}}],
+// fonts?:[{role: "heading"|"body", family, faces:[{file, weight, style, unicodeRange}]}]} (story characters with their
+// own poses and the brand fonts, IDEA-WIZARD-PLAN.md "Server contract: Brand kit v2" §11 and §15: each pose file and
+// font file is one of the files).
 // The files are presigned GET links to the server's own storage. They land in <proj>/assets/kit/<name>.<ext>; the
 // Claude prompt gets a kit section (host look for the narrator templates, the file list for ui.img).
 // kit_draw (lib/jobs/kit_draw.mjs) uses cleanHost too.
@@ -13,14 +15,19 @@ import { JobError } from '../claude.mjs';
 
 export const MAX_KIT_FILES = 80;
 export const MAX_KIT_CHARACTERS = 6;
-export const POSES = ['standing', 'pointing', 'thinking'];
+export const POSES = ['standing', 'pointing', 'thinking'];   // the old fixed poses (a character may have any poses now)
+export const POSE_KEY = /^[a-z0-9][a-z0-9-]{0,23}$/;
+export const MAX_POSES = 6;
+export const MAX_FONT_FACES = 16;
 export const MAX_KIT_IMAGE = 5 * 1024 * 1024;
 export const MAX_KIT_CLIP = 50 * 1024 * 1024;
 export const MAX_KIT_CLIPS_USED = 3;     // clips the agent turns into footage before Claude (first 15 s each)
 export const KIT_NAME = /^[a-z0-9][a-z0-9-]{0,59}$/;
-export const KIT_KINDS = ['logo', 'logo-dark', 'logo-light', 'character', 'prop', 'background', 'photo', 'clip', 'image'];
+export const KIT_KINDS = ['logo', 'logo-dark', 'logo-light', 'character', 'prop', 'background', 'photo', 'clip', 'image', 'font'];
 const IMAGE_EXTS = ['png', 'jpg', 'jpeg', 'webp', 'svg'];
 const CLIP_EXTS = ['mp4', 'mov'];
+const FONT_EXTS = ['woff2', 'ttf'];
+const URANGE = /^[Uu0-9A-Fa-f+?,\- ]{1,600}$/;
 const HEX = /^#[0-9a-fA-F]{6}$/;
 const HAIR = ['crop', 'side', 'curly', 'long', 'bun', 'buzz', 'bob', 'scarf', 'beanie'];   // engine/characters.js HAIR
 const TIMEOUT_MS = 3 * 60_000;
@@ -68,7 +75,7 @@ export function cleanKit(k) {
     if (typeof f.name !== 'string' || !KIT_NAME.test(f.name)) throw bad(`${w}.name must be lowercase letters, digits and dashes`);
     const ext = String(f.ext || '').toLowerCase().replace(/^\./, '');
     const kind = KIT_KINDS.includes(f.kind) ? f.kind : 'image';
-    const okExt = kind === 'clip' ? CLIP_EXTS : IMAGE_EXTS;
+    const okExt = kind === 'clip' ? CLIP_EXTS : kind === 'font' ? FONT_EXTS : IMAGE_EXTS;
     if (!okExt.includes(ext)) throw bad(`${w}.ext must be one of ${okExt.join(', ')}`);
     if (typeof f.url !== 'string' || !/^https?:\/\//.test(f.url)) throw bad(`${w}.url is missing`);
     const file = `${f.name}.${ext === 'jpeg' ? 'jpg' : ext}`;
@@ -78,8 +85,36 @@ export function cleanKit(k) {
     files.push({ name: f.name, kind, url: f.url, ext: ext === 'jpeg' ? 'jpg' : ext, file, note });
   }
   const characters = cleanCharacters(k.characters, seen);
+  const fonts = cleanFonts(k.fonts, seen);
   if (!host && !files.length) return null;
-  return characters.length ? { host, files, characters } : { host, files };
+  const out = { host, files };
+  if (characters.length) out.characters = characters;
+  if (fonts.length) out.fonts = fonts;
+  return out;
+}
+
+/** data.kit.fonts → [{role, family, faces:[{file, weight, style, unicodeRange}]}]: only faces whose file is a kit file. */
+function cleanFonts(list, files) {
+  if (list == null) return [];
+  if (!Array.isArray(list)) throw bad('kit.fonts must be a list');
+  const out = [];
+  for (const [i, f] of list.slice(0, 2).entries()) {
+    const w = `kit.fonts[${i}]`;
+    if (!f || typeof f !== 'object' || Array.isArray(f)) throw bad(`${w} must be an object`);
+    const role = f.role === 'heading' || f.role === 'body' ? f.role : null;
+    const family = typeof f.family === 'string' ? f.family.replace(/["'\\;{}<>\r\n]+/g, ' ').trim().slice(0, 60) : '';
+    if (!role || !family) throw bad(`${w} needs a role (heading or body) and a family`);
+    const faces = [];
+    for (const x of Array.isArray(f.faces) ? f.faces.slice(0, MAX_FONT_FACES) : []) {
+      if (!x || typeof x.file !== 'string' || !files.has(x.file)) continue;
+      const weight = Number.isInteger(x.weight) && x.weight >= 100 && x.weight <= 900 ? x.weight : 400;
+      const style = x.style === 'italic' ? 'italic' : 'normal';
+      const unicodeRange = typeof x.unicodeRange === 'string' && URANGE.test(x.unicodeRange) ? x.unicodeRange : '';
+      faces.push({ file: x.file, weight, style, unicodeRange });
+    }
+    if (faces.length) out.push({ role, family, faces });
+  }
+  return out;
 }
 
 /** data.kit.characters → [{key, name, look, poses:{pose: file}}]: only poses whose file is in the kit files. */
@@ -92,14 +127,19 @@ function cleanCharacters(list, files) {
     if (!c || typeof c !== 'object' || Array.isArray(c)) throw bad(`${w} must be an object`);
     const name = typeof c.name === 'string' ? c.name.replace(/[\r\n"]+/g, ' ').trim().slice(0, 60) : '';
     if (!name) throw bad(`${w}.name is missing`);
-    const poses = {};
-    for (const p of POSES) {
-      const f = c.poses && typeof c.poses === 'object' ? c.poses[p] : null;
-      if (typeof f === 'string' && files.has(f)) poses[p] = f;
+    const poses = {}, labels = {};
+    const src = c.poses && typeof c.poses === 'object' && !Array.isArray(c.poses) ? c.poses : {};
+    const lab = c.poseLabels && typeof c.poseLabels === 'object' && !Array.isArray(c.poseLabels) ? c.poseLabels : {};
+    for (const [p, f] of Object.entries(src)) {
+      if (Object.keys(poses).length >= MAX_POSES) break;
+      if (!POSE_KEY.test(p) || typeof f !== 'string' || !files.has(f)) continue;
+      poses[p] = f;
+      const l = typeof lab[p] === 'string' ? lab[p].replace(/[\r\n"]+/g, ' ').trim().slice(0, 60) : '';
+      labels[p] = l || p.replace(/-/g, ' ');
     }
     if (!Object.keys(poses).length) continue;
     const look = typeof c.look === 'string' ? c.look.replace(/[\r\n]+/g, ' ').trim().slice(0, 300) : '';
-    out.push({ key: typeof c.key === 'string' ? c.key.slice(0, 40) : '', name, look, poses });
+    out.push({ key: typeof c.key === 'string' ? c.key.slice(0, 40) : '', name, look, poses, labels });
   }
   return out;
 }
@@ -168,7 +208,7 @@ export function kitPrompt(kit, style, { footage = [] } = {}) {
       : '  This template does not use the shared narrator: ignore the host look unless the template draws a narrator() character.');
   }
   const charFiles = new Set((kit.characters || []).flatMap((c) => Object.values(c.poses)));
-  const imgs = kit.files.filter((f) => f.kind !== 'clip' && !charFiles.has(f.file));
+  const imgs = kit.files.filter((f) => f.kind !== 'clip' && f.kind !== 'font' && !charFiles.has(f.file));
   if (imgs.length) {
     L.push('- Images (paths from the project folder; show them with ui.img(\'<path>\', {w, h, fit}) or an <img src>):');
     for (const f of imgs) L.push(`  ${f.rel} (${f.kind})${f.note ? ` — "${f.note.replace(/"/g, "'")}"` : ''}`);
@@ -176,10 +216,17 @@ export function kitPrompt(kit, style, { footage = [] } = {}) {
   }
   for (const c of kit.characters || []) {
     if (c === (kit.characters || [])[0]) L.push('- Story characters (drawn for this project, transparent PNGs; the same character in every pose):');
-    const paths = POSES.filter((p) => c.poses[p]).map((p) => `${p}: assets/kit/${c.poses[p]}`).join(', ');
+    const paths = Object.keys(c.poses).map((p) => `${(c.labels && c.labels[p]) || p}: assets/kit/${c.poses[p]}`).join(', ');
     L.push(`  Characters: ${c.name}${c.look ? ` (${c.look.replace(/"/g, "'")})` : ''} — images: ${paths}; show them with ui.img in the scenes where they act.`);
   }
-  if ((kit.characters || []).length) L.push('  Use the pose that fits the beat (standing to introduce, pointing when the character explains, thinking for a question or a doubt). Never redraw these characters yourself and never change their look.');
+  if ((kit.characters || []).length) L.push('  Use the pose that fits the beat (each image is named by the action it shows). Never redraw these characters yourself and never change their look.');
+  for (const f of kit.fonts || []) {
+    if (f === kit.fonts[0]) L.push("- Brand fonts (the creator's own, licensed; use them instead of the template fonts for the text they name):");
+    const rel = (x) => (kit.files.find((k) => k.file === x.file) || {}).rel || `assets/kit/${x.file}`;
+    const faces = f.faces.map((x) => `@font-face { font-family: "${f.family}"; src: url("${rel(x)}"); font-weight: ${x.weight}; font-style: ${x.style};${x.unicodeRange ? ` unicode-range: ${x.unicodeRange};` : ''} }`);
+    L.push(`  ${f.role === 'heading' ? 'Headings and big words' : 'Body text and captions'}: font-family "${f.family}". Add these rules once in the scene CSS:`);
+    for (const x of faces) L.push(`    ${x}`);
+  }
   if (footage.length) L.push(`- Video clips added as footage (import { footage } from '/studio/engine/footage.js'; footage(s, '<name>', {...})): ${footage.join(', ')}.`);
   L.push("- Use no real brand logos or real people, except the creator's own logo and the creator's own photos in this kit.");
   return L.join('\n');
