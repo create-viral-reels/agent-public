@@ -197,32 +197,87 @@ export function applyHostToReel(proj, host) {
   return true;
 }
 
-/** The kit section of the studio prompt ('' when there is no kit). `footage`: clip names added as footage. */
-export function kitPrompt(kit, style, { footage = [] } = {}) {
-  if (!kit) return '';
-  const L = ['', "The project's kit (the creator's own look and files; use them, they make the reel theirs):"];
-  if (kit.host) {
+export const BRAND_GUIDE = 'studio/guides/brand-kit.md';
+const LOGO_KINDS = ['logo', 'logo-dark', 'logo-light'];
+
+/** theme.base {bg, ink, accent, accent2?} of the lease (brand colours), checked, or null. */
+export function brandColours(theme) {
+  const b = theme && typeof theme === 'object' && !Array.isArray(theme) ? theme.base : null;
+  if (!b || typeof b !== 'object' || Array.isArray(b)) return null;
+  const out = {};
+  for (const k of ['bg', 'ink', 'accent', 'accent2']) if (typeof b[k] === 'string' && HEX.test(b[k])) out[k] = b[k].toLowerCase();
+  return out.bg && out.ink && out.accent ? out : null;
+}
+
+/** {name, files:[pose file]} of each story character: the reel must show each one (checked after Claude). */
+export function requiredCharacters(kit) {
+  return ((kit && kit.characters) || []).map((c) => ({ name: c.name, files: Object.values(c.poses) }));
+}
+
+/** The characters whose pose files the scene code never names (sources: the text of scenes/*.js). */
+export function missingCharacters(kit, sources) {
+  const text = Array.isArray(sources) ? sources.join('\n') : String(sources || '');
+  return requiredCharacters(kit).filter((c) => !c.files.some((f) => text.includes(f)));
+}
+
+/**
+ * The brand kit section of the studio prompt ('' when there is no kit and no brand colours). `footage`: clip names
+ * added as footage. `theme`: the lease theme (brand colours when it has a base).
+ */
+export function kitPrompt(kit, style, { footage = [], theme = null } = {}) {
+  const colours = brandColours(theme);
+  if (!kit && !colours) return '';
+  const files = (kit && kit.files) || [];
+  const chars = (kit && kit.characters) || [];
+  const L = ['', "## The creator's brand kit (their own look and files: use them, they make the reel theirs)",
+    `Read ${BRAND_GUIDE} before you write the scenes. It says how to place the characters, props, backgrounds and the logo, and how to use the brand colours and fonts.`];
+  if (kit && kit.host) {
     const how = NARRATOR_TEMPLATES[style];
     L.push(`- Host character look: HOST = ${JSON.stringify(kit.host)}.`);
     L.push(how ? `  This template uses the shared narrator: ${how}. Keep the template's poses and placement.`
       : '  This template does not use the shared narrator: ignore the host look unless the template draws a narrator() character.');
   }
-  const charFiles = new Set((kit.characters || []).flatMap((c) => Object.values(c.poses)));
-  const imgs = kit.files.filter((f) => f.kind !== 'clip' && f.kind !== 'font' && !charFiles.has(f.file));
-  if (imgs.length) {
-    L.push('- Images (paths from the project folder; show them with ui.img(\'<path>\', {w, h, fit}) or an <img src>):');
-    for (const f of imgs) L.push(`  ${f.rel} (${f.kind})${f.note ? ` — "${f.note.replace(/"/g, "'")}"` : ''}`);
-    L.push('  Logos are the creator\'s own: a small logo on the end card is fine. Photos and props are theirs: use the ones that fit the script.');
+  if (chars.length) {
+    L.push('- Story characters (REQUIRED: show each character below at least once, with ui.img, in the scene where it acts; drawn for this project, transparent PNGs, the same character in every pose):');
+    for (const c of chars) {
+      const paths = Object.keys(c.poses).map((p) => `${(c.labels && c.labels[p]) || p}: assets/kit/${c.poses[p]}`).join(', ');
+      L.push(`  Characters: ${c.name}${c.look ? ` (${c.look.replace(/"/g, "'")})` : ''} — images: ${paths}; show them with ui.img in the scenes where they act.`);
+    }
+    L.push('  Use the pose that fits the beat (each image is named by the action it shows). One character leads a scene. Never redraw these characters yourself, never stretch, recolour or crop them, and put no text on them.');
+    L.push('  After you, the agent checks that the scene code names a pose file of each character above.');
   }
-  for (const c of kit.characters || []) {
-    if (c === (kit.characters || [])[0]) L.push('- Story characters (drawn for this project, transparent PNGs; the same character in every pose):');
-    const paths = Object.keys(c.poses).map((p) => `${(c.labels && c.labels[p]) || p}: assets/kit/${c.poses[p]}`).join(', ');
-    L.push(`  Characters: ${c.name}${c.look ? ` (${c.look.replace(/"/g, "'")})` : ''} — images: ${paths}; show them with ui.img in the scenes where they act.`);
+  const charFiles = new Set(chars.flatMap((c) => Object.values(c.poses)));
+  const line = (f) => `  ${f.rel || `assets/kit/${f.file}`} (${f.kind})${f.note ? ` — "${f.note.replace(/"/g, "'")}"` : ''}`;
+  const pics = files.filter((f) => f.kind !== 'clip' && f.kind !== 'font' && !charFiles.has(f.file));
+  const props = pics.filter((f) => f.kind === 'prop');
+  const bgs = pics.filter((f) => f.kind === 'background');
+  const logos = pics.filter((f) => LOGO_KINDS.includes(f.kind));
+  const other = pics.filter((f) => !props.includes(f) && !bgs.includes(f) && !logos.includes(f));
+  if (props.length) {
+    L.push("- Props (transparent objects drawn for this project; show them with ui.img('<path>', {w, h, fit}) or an <img src> where the script names the thing):");
+    for (const f of props) L.push(line(f));
   }
-  if ((kit.characters || []).length) L.push('  Use the pose that fits the beat (each image is named by the action it shows). Never redraw these characters yourself and never change their look.');
-  for (const f of kit.fonts || []) {
+  if (bgs.length) {
+    L.push("- Backgrounds (full 1080x1920 scenes; ui.img('<path>', {w: 1080, h: 1920, fit: 'cover'}) behind a scene, dimmed when text sits on it):");
+    for (const f of bgs) L.push(line(f));
+  }
+  if (other.length) {
+    L.push("- Images (paths from the project folder; show them with ui.img('<path>', {w, h, fit}) or an <img src>):");
+    for (const f of other) L.push(line(f));
+    L.push('  Photos are theirs: use the ones that fit the script.');
+  }
+  if (logos.length) {
+    L.push('- Logo (the creator\'s own; small, on the end card or in a corner; logo-dark is for dark grounds, logo-light for light grounds):');
+    for (const f of logos) L.push(line(f));
+    L.push('  Logos are the creator\'s own: a small logo on the end card is fine.');
+  }
+  if (colours) {
+    L.push(`- Brand colours (the creator set this template to brand colours): background ${colours.bg}, text ${colours.ink}, accent ${colours.accent}${colours.accent2 ? `, second accent ${colours.accent2}` : ''}.`);
+    L.push(`  Keep the template's layout, type and motion, but recolour it with these colours (CSS variables in videos/reel/project.css or in the scene code). Keep text readable: ${BRAND_GUIDE} says how.`);
+  }
+  for (const f of (kit && kit.fonts) || []) {
     if (f === kit.fonts[0]) L.push("- Brand fonts (the creator's own, licensed; use them instead of the template fonts for the text they name):");
-    const rel = (x) => (kit.files.find((k) => k.file === x.file) || {}).rel || `assets/kit/${x.file}`;
+    const rel = (x) => (files.find((k) => k.file === x.file) || {}).rel || `assets/kit/${x.file}`;
     const faces = f.faces.map((x) => `@font-face { font-family: "${f.family}"; src: url("${rel(x)}"); font-weight: ${x.weight}; font-style: ${x.style};${x.unicodeRange ? ` unicode-range: ${x.unicodeRange};` : ''} }`);
     L.push(`  ${f.role === 'heading' ? 'Headings and big words' : 'Body text and captions'}: font-family "${f.family}". Add these rules once in the scene CSS:`);
     for (const x of faces) L.push(`    ${x}`);

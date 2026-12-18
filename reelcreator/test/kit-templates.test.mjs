@@ -7,9 +7,9 @@ import path from 'node:path';
 import http from 'node:http';
 import crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { cleanKit, cleanHost, fetchKit, kitPrompt, applyHostToReel, NARRATOR_TEMPLATES, MAX_KIT_IMAGE } from '../lib/jobs/kit.mjs';
+import { cleanKit, cleanHost, fetchKit, kitPrompt, applyHostToReel, NARRATOR_TEMPLATES, MAX_KIT_IMAGE, brandColours, missingCharacters, BRAND_GUIDE } from '../lib/jobs/kit.mjs';
 import { cleanCustomStyle, ensureCustomStyle, cachePaths, unpackBundle, packStyle } from '../lib/jobs/custom_style.mjs';
-import { isStudioStyle, studioPrompt, studioArgs } from '../lib/jobs/studio_render.mjs';
+import { isStudioStyle, studioPrompt, studioArgs, charactersFixPrompt, sceneSources } from '../lib/jobs/studio_render.mjs';
 import { drawArgs, drawCommand, extractSvg, run as kitDrawRun } from '../lib/jobs/kit_draw.mjs';
 import { templateArgs, templateFooter, templateBrief, templateSpec, fixIds, parseCheck, makeWorkspace, TEMPLATE_SYSTEM, STYLE_GUIDE } from '../lib/jobs/template_create.mjs';
 import { buildArgs, sanitizeSpec, studioEnvFor } from '../lib/claude.mjs';
@@ -282,6 +282,49 @@ test('Brand kit v2: any pose keys with labels, brand fonts as @font-face rules',
   assert.doesNotMatch(p, /poppins-400-latin-ab12cd34\.woff2 \(font\)/);   // fonts are not listed as images
   assert.throws(() => cleanKit({ files: [f('x', 'font', 'png')] }), (e) => e.type === 'invalid_request');
   assert.throws(() => cleanKit({ files: [f('a')], fonts: [{ role: 'title', family: 'X', faces: [] }] }), (e) => e.type === 'invalid_request');
+});
+
+test('brand kit: required characters, props / backgrounds / logo sections, brand colours, the guide, the character check', () => {
+  const f = (name, kind = 'character') => ({ name, kind, url: `https://s/${name}`, ext: 'png' });
+  const kit = cleanKit({ host: null,
+    files: [f('char-hanuman-standing'), f('char-hanuman-pointing'), f('char-pujari-standing'), f('diya', 'prop'), f('mandir', 'background'), f('logo', 'logo-dark')],
+    characters: [{ key: 'hanuman', name: 'Hanuman Ji', poses: { standing: 'char-hanuman-standing.png', pointing: 'char-hanuman-pointing.png' } },
+      { key: 'pujari', name: 'Pujari Ji', poses: { standing: 'char-pujari-standing.png' } }] });
+  for (const x of kit.files) x.rel = `assets/kit/${x.file}`;
+  const theme = { base: { bg: '#291A38', ink: '#f7e8d0', accent: '#efc159', accent2: '#b96b42' } };
+  const p = kitPrompt(kit, 'lantern-glow', { theme });
+  assert.ok(p.includes(`Read ${BRAND_GUIDE}`));
+  assert.match(p, /REQUIRED: show each character below at least once, with ui\.img, in the scene where it acts/);
+  assert.match(p, /- Props [^\n]*\n  assets\/kit\/diya\.png \(prop\)/);
+  assert.match(p, /- Backgrounds [^\n]*\n  assets\/kit\/mandir\.png \(background\)/);
+  assert.match(p, /- Logo [^\n]*\n  assets\/kit\/logo\.png \(logo-dark\)/);
+  assert.match(p, /Brand colours \(the creator set this template to brand colours\): background #291a38, text #f7e8d0, accent #efc159, second accent #b96b42/);
+  assert.doesNotMatch(p, OLD_VENDOR);
+  // brand colours alone still make a section; a theme without a base, or a bad colour, makes none
+  assert.match(kitPrompt(null, 'lantern-glow', { theme }), /Brand colours/);
+  assert.equal(kitPrompt(null, 'lantern-glow', { theme: { themeId: 'x' } }), '');
+  assert.equal(brandColours({ base: { bg: 'red', ink: '#000000', accent: '#ffffff' } }), null);
+  assert.deepEqual(studioArgs({ style: 'aurora-glass', theme }).theme, theme);
+  assert.equal(studioArgs({ style: 'aurora-glass', theme: { themeId: 'x' } }).theme, null);
+  // the studio prompt sends Claude to the guide only with a kit
+  const a = studioArgs({ style: 'lantern-glow' });
+  assert.ok(studioPrompt(a, { voiced: false, kit: p }).includes(`5. ${BRAND_GUIDE}`));
+  assert.ok(!studioPrompt(a, { voiced: false }).includes(BRAND_GUIDE));
+  // the check after Claude: a character counts when any of its pose files is named in the scenes
+  const code = "ui.img('assets/kit/char-hanuman-pointing.png', {w: 520})";
+  assert.deepEqual(missingCharacters(kit, [code]).map((c) => c.name), ['Pujari Ji']);
+  assert.deepEqual(missingCharacters(kit, [code, 'char-pujari-standing.png']), []);
+  assert.deepEqual(missingCharacters(null, ['']), []);
+  const fix = charactersFixPrompt(missingCharacters(kit, [code]));
+  assert.match(fix, /Pujari Ji: assets\/kit\/char-pujari-standing\.png/);
+  assert.ok(fix.includes(BRAND_GUIDE) && !/render --final/.test(fix));
+  const proj = fs.mkdtempSync(path.join(os.tmpdir(), 'scn-'));
+  try {
+    fs.mkdirSync(path.join(proj, 'scenes'));
+    fs.writeFileSync(path.join(proj, 'scenes', 'index.js'), code);
+    fs.writeFileSync(path.join(proj, 'scenes', 'notes.txt'), 'char-pujari-standing.png');   // not scene code
+    assert.deepEqual(missingCharacters(kit, sceneSources(proj)).map((c) => c.name), ['Pujari Ji']);
+  } finally { fs.rmSync(proj, { recursive: true, force: true }); }
 });
 
 test('kit_draw: registered like other jobs, checked input, engine command lines', () => {

@@ -14,11 +14,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { runProcess, wrapperEnv, isExecutable } from '../env.mjs';
-import { runClaude, JobError } from '../claude.mjs';
+import { runClaude, JobError, addUsage } from '../claude.mjs';
 import { mask } from '../mask.mjs';
 import { cleanScript, cleanBrand, sanitizeTitle, finish } from './render.mjs';
 import { MAX_LEN_SEC, lenTimeoutMs, lenTimeoutSec } from './common.mjs';
-import { cleanKit, fetchKit, applyHostToReel, kitPrompt, MAX_KIT_CLIPS_USED } from './kit.mjs';
+import { cleanKit, fetchKit, applyHostToReel, kitPrompt, missingCharacters, BRAND_GUIDE, MAX_KIT_CLIPS_USED } from './kit.mjs';
 import { cleanCustomStyle, ensureCustomStyle, CUSTOM_ID } from './custom_style.mjs';
 
 const STYLE_ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
@@ -115,7 +115,8 @@ export function studioArgs(d) {
   }
   const model = d.model == null || d.model === '' ? 'opus' : d.model;
   if (!['opus', 'sonnet', 'haiku'].includes(model)) throw bad('model must be opus, sonnet or haiku');
-  return { style: d.style, lang: LANGS[lang], lenSec, voiceId, title: sanitizeTitle(d.title), brand: cleanBrand(d.brand), model, draft: d.draft === true };
+  const theme = d.theme && typeof d.theme === 'object' && !Array.isArray(d.theme) && d.theme.base ? { base: d.theme.base } : null;
+  return { style: d.style, lang: LANGS[lang], lenSec, voiceId, title: sanitizeTitle(d.title), brand: cleanBrand(d.brand), model, draft: d.draft === true, theme };
 }
 
 /** What Claude is asked to do. Everything it needs is in the workspace; the user is not there to answer. */
@@ -142,6 +143,7 @@ export function studioPrompt(a, { voiced, blender = false, styleRel = null, kit 
     `2. ${S}/STYLE.md fully, and LOOK at ${S}/reference/sheet.jpg.`,
     `3. The template: ${S}/demo/scenes/index.js. Copy its structure, its kit calls and its look closely: this reel must look like the template.`,
     '4. studio/guides/engine.md and studio/guides/direction.md.',
+    kit ? `5. ${BRAND_GUIDE} (this reel has a brand kit, listed below: follow that guide).` : '',
     '',
     `The project is videos/${NAME}/. Its script is videos/${NAME}/script.txt (the user's words: keep their meaning, language and order).`,
     voiced
@@ -265,17 +267,36 @@ export async function run(ctx) {
   // Claude writes the scenes from the template, and looks at them
   ctx.progress('compose', 'Claude is building the scenes from the template', 10);
   // a 3D template: Claude also writes, previews and draft-renders the Blender shots, so it gets the longer limit
-  const spec = { preset: 'studio', model: a.model, prompt: studioPrompt(a, { voiced, blender, styleRel, kit: kitPrompt(kit, a.style, { footage }) }), system: STUDIO_SYSTEM, timeoutSec: studioTimeoutSec(a.lenSec, { blender }) };
-  const r = await runClaude(spec, {
+  const kitText = kitPrompt(kit, a.style, { footage, theme: a.theme });
+  const spec = { preset: 'studio', model: a.model, prompt: studioPrompt(a, { voiced, blender, styleRel, kit: kitText }), system: STUDIO_SYSTEM, timeoutSec: studioTimeoutSec(a.lenSec, { blender }) };
+  const claudeOpts = {
     P, jobDir: ws, env: ctx.studioExtra, signal: ctx.signal, onSpawn: ctx.onSpawn, authCheck: ctx.authCheck,
     onLog: (kind, text) => log(kind === 'tool' ? 'tool' : 'claude', String(text).split(ws).join('<ws>')),
-  });
+  };
+  const r = await runClaude(spec, claudeOpts);
   if (r.usage) ctx.claudeUsage = r.usage;
   const scenes = path.join(proj, 'scenes', 'index.js');
   const tpl = path.join(studioDir(P), 'engine', 'template', 'scenes', 'index.js');
   if (!fs.existsSync(scenes) || (fs.existsSync(tpl) && fs.readFileSync(scenes, 'utf8') === fs.readFileSync(tpl, 'utf8'))) {
     throw new JobError('bad_output', 'Claude did not write the scenes of the reel.');
   }
+  // the story characters are required: a character that no scene names gets ONE more Claude call to add it
+  let missing = missingCharacters(kit, sceneSources(proj));
+  if (missing.length) {
+    log('warn', `Kit: the scenes do not show ${missing.map((c) => c.name).join(', ')}: asking Claude to add them`);
+    ctx.progress('compose', 'Claude is adding the story characters', 50);
+    try {   // never fatal: the reel without a character is still a reel
+      const fix = await runClaude({ ...spec, prompt: charactersFixPrompt(missing), timeoutSec: Math.min(spec.timeoutSec, 900) }, claudeOpts);
+      ctx.claudeUsage = addUsage(ctx.claudeUsage, fix.usage);
+    } catch (e) {
+      if (e.type === 'canceled') throw e;
+      if (e.usage) ctx.claudeUsage = addUsage(ctx.claudeUsage, e.usage);
+      log('warn', `Kit: adding the characters failed: ${e.message}`);
+    }
+    missing = missingCharacters(kit, sceneSources(proj));
+    if (missing.length) log('warn', `Kit: the reel still does not show ${missing.map((c) => c.name).join(', ')}`);
+  }
+  if (kit && (kit.characters || []).length) log('info', `Kit: ${kit.characters.length - missing.length} of ${kit.characters.length} story character(s) in the scenes`);
 
   // 3D: every shot again in HD (Claude rendered drafts), then the polish check (logged, never fatal)
   if (blender && !a.draft) {
@@ -312,6 +333,25 @@ export async function run(ctx) {
   log('result', `Rendered ${meta.durationSec != null ? `${meta.durationSec} s, ` : ''}${(meta.sizeBytes / 1048576).toFixed(1)} MB (${st.name})`);
   fs.rmSync(ws, { recursive: true, force: true });
   await finish(ctx, meta);
+}
+
+/** The text of the project's scene files (videos/reel/scenes/*.js), for the character check. */
+export function sceneSources(proj) {
+  const dir = path.join(proj, 'scenes');
+  try { return fs.readdirSync(dir).filter((f) => /\.(m?js|css|html)$/.test(f)).map((f) => fs.readFileSync(path.join(dir, f), 'utf8')); } catch { return []; }
+}
+
+/** The one follow-up request when the scenes leave out story characters (missingCharacters in kit.mjs). */
+export function charactersFixPrompt(missing) {
+  return [
+    `The scenes in videos/${NAME}/scenes/ do not show these story characters of the brand kit. Each one is REQUIRED:`,
+    ...missing.map((c) => `- ${c.name}: ${c.files.map((f) => `assets/kit/${f}`).join(', ')}`),
+    `Read ${BRAND_GUIDE}. Add each character with ui.img('<path>', {w, h, fit: 'contain'}) in the scene where it acts, in the pose that fits the beat. Keep everything else as it is.`,
+    `Then run: node studio/tools/studio.mjs stills videos/${NAME} <the times of the changed scenes>   and LOOK at videos/${NAME}/stills/sheet.jpg. Fix overlaps.`,
+    `Run: node studio/tools/studio.mjs check videos/${NAME}   and fix its errors.`,
+    'Bash allows only these studio commands, one per call. Do not render, mix or export.',
+    'When done, reply with one line: DONE.',
+  ].join('\n');
 }
 
 /** The 3D shots to render in HD: videos/reel/shots/plan.json (Claude), else the footage Claude rendered. Checked values only. */
