@@ -80,7 +80,7 @@ export function tunables(env = process.env) {
     pruneEveryMs: num(env.RC_PRUNE_EVERY_MS, 60_000),
     workDirTtlMs: num(env.RC_WORKDIR_TTL_MS, 24 * 3600_000),
     keepUploadFailedMs: num(env.RC_KEEP_UPLOAD_FAILED_MS, 7 * 24 * 3600_000),   // a reel that failed only at upload: kept for a Retry
-    uploadRetryMs: num(env.RC_UPLOAD_RETRY_MS, 15 * 60_000),                     // a down server is waited out this long (lib/upload.mjs)
+    serverRetryMs: num(env.RC_SERVER_RETRY_MS ?? env.RC_UPLOAD_RETRY_MS, 15 * 60_000),   // a down server is waited out this long (lib/retry.mjs)
     loginCodeWaitMs: num(env.RC_LOGIN_WAIT_MS, 15 * 60_000),
     loginUrlWaitMs: num(env.RC_LOGIN_URL_WAIT_MS, 45_000),
     loginResultWaitMs: num(env.RC_LOGIN_RESULT_WAIT_MS, 40_000),

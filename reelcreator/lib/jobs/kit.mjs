@@ -13,6 +13,7 @@ import path from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { JobError } from '../claude.mjs';
+import { fetchRetry } from '../retry.mjs';
 
 export const MAX_KIT_FILES = 80;
 export const MAX_KIT_CHARACTERS = 6;
@@ -147,14 +148,15 @@ function cleanCharacters(list, files) {
   return out;
 }
 
-/** Download one kit file to dir/<file> (size-capped). Returns the path. */
-export async function fetchKitFile(f, dir, { signal } = {}) {
+/** Download one kit file to dir/<file> (size-capped). A server restart is waited out. Returns the path.
+ * opts: {signal, retryMs, sleep} (the last two for tests) */
+export async function fetchKitFile(f, dir, { signal, retryMs, sleep } = {}) {
   const dest = path.join(dir, f.file);
   if (!dest.startsWith(path.resolve(dir) + path.sep)) throw bad(`bad kit file name ${f.file}`);
   const cap = f.kind === 'clip' ? MAX_KIT_CLIP : MAX_KIT_IMAGE;
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   let res;
-  try { res = await fetch(f.url, { signal: AbortSignal.any([AbortSignal.timeout(TIMEOUT_MS), ...(signal ? [signal] : [])]), redirect: 'error' }); }
+  try { res = await fetchRetry(f.url, { redirect: 'error' }, { signal, timeoutMs: TIMEOUT_MS, retryMs, sleep }); }
   catch (e) {
     if (signal && signal.aborted) throw new JobError('canceled', 'Canceled.');
     throw new JobError('internal', `Could not download the kit file "${f.file}": ${e.message}`);

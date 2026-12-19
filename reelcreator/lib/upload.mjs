@@ -1,41 +1,17 @@
 // Uploads to presigned URLs (contract §5.4, §5.7): ≤ 5 MiB in one PUT, else multipart. Every finished part is
 // recorded in SQLite `uploads`, so an upload resumes after a restart. A server that is down for a while (a deploy
-// restarts the API: 502/503/504, connection refused or reset) is waited out: every server call and every part PUT is
-// retried with backoff (1, 2, 4 ... 30 s) for up to RETRY_MS (15 min) before the upload fails. The rendered files stay.
+// restarts the API: 502/503/504, connection refused or reset) is waited out with the shared policy of lib/retry.mjs:
+// every server call and every part PUT is retried for up to 15 min before the upload fails. The rendered files stay.
 import fs from 'node:fs';
 import crypto from 'node:crypto';
 import { JobError } from './claude.mjs';
 import { HttpError } from './http.mjs';
+import { RETRY_MS, backoff, isTransient, retryWindowMs, withRetry } from './retry.mjs';
 
 const URL_MAX_AGE_MS = 50 * 60_000;    // presigned URLs live 1 h
 const PART_TRIES = 3;
-export const RETRY_MS = 15 * 60_000;    // how long a down server is waited out (deps.retryMs overrides)
-const MAX_WAIT_MS = 30_000;
 
-const backoff = (i) => Math.min(MAX_WAIT_MS, 1000 * 2 ** i);
-
-/** A failure worth waiting out: no answer at all (network), 5xx, 429, 408. */
-export function isTransient(e) {
-  if (e instanceof HttpError) return !!e.retryable;
-  const st = e && e.status;
-  return !st || st >= 500 || st === 429 || st === 408;
-}
-
-/** Call fn() until it works: a transient failure is retried for `retryMs` from the first failure; others are thrown. */
-async function serverCall(fn, { signal, sleep, retryMs }) {
-  let since = null;
-  for (let i = 0; ; i++) {
-    if (signal?.aborted) throw new JobError('canceled', 'Canceled.');
-    try {
-      return await fn();
-    } catch (e) {
-      if (signal?.aborted) throw new JobError('canceled', 'Canceled.');
-      since ??= Date.now();
-      if (!isTransient(e) || Date.now() - since >= retryMs) throw e;
-    }
-    await sleep(backoff(i));
-  }
-}
+export { RETRY_MS, isTransient };
 
 async function fileInfo(p) {
   const st = fs.statSync(p);
@@ -94,7 +70,7 @@ export async function uploadFiles(jobId, files, deps) {
   const fetchImpl = deps.fetchImpl || fetch;
   const sleep = deps.sleep || ((ms) => new Promise((r) => setTimeout(r, ms)));
   const signal = deps.signal;
-  const retryMs = deps.retryMs ?? RETRY_MS;
+  const retryMs = deps.retryMs ?? retryWindowMs();
   const infos = new Map();
   for (const f of files) infos.set(f.name, { ...f, ...(await fileInfo(f.path)) });
   const total = [...infos.values()].reduce((a, f) => a + f.size, 0);
@@ -112,7 +88,7 @@ export async function uploadFiles(jobId, files, deps) {
     if (missing.length) {
       let reply;
       try {
-        reply = await serverCall(() => api.request('POST', `/jobs/${jobId}/uploads`, {
+        reply = await withRetry(() => api.request('POST', `/jobs/${jobId}/uploads`, {
           files: missing.map((f) => ({ name: f.name, kind: f.kind, size: f.size, sha256: f.sha256, contentType: f.contentType })),
         }, { kind: 'uploads', signal }), { signal, sleep, retryMs });
       } catch (e) {
@@ -176,7 +152,7 @@ export async function uploadFiles(jobId, files, deps) {
 
 async function completeWithRetry(api, jobId, fileId, body, { signal, sleep, retryMs }) {
   try {
-    return await serverCall(() => api.request('POST', `/jobs/${jobId}/uploads/${fileId}/complete`, body, { signal }), { signal, sleep, retryMs });
+    return await withRetry(() => api.request('POST', `/jobs/${jobId}/uploads/${fileId}/complete`, body, { signal }), { signal, sleep, retryMs });
   } catch (e) {
     if (e instanceof JobError || (e instanceof HttpError && !e.retryable)) throw e;
     throw new JobError('upload_failed', `Could not finish the upload: ${e.message}`);

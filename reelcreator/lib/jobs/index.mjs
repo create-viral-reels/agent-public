@@ -6,6 +6,7 @@ import { JobError } from '../claude.mjs';
 import { LeaseLostError, RevokedError, HttpError } from '../http.mjs';
 import { mask, remember, forget } from '../mask.mjs';
 import { uploadFiles } from '../upload.mjs';
+import { withRetry } from '../retry.mjs';
 import { terminate, pidAlive, killTree } from '../env.mjs';
 import * as L from '../log.mjs';
 import * as claudeAsk from './claude_ask.mjs';
@@ -159,18 +160,10 @@ export class Runner {
     }
   }
 
-  /** POST /jobs/{id}/start within 30 s of the lease (retried on network errors). */
+  /** POST /jobs/{id}/start. A server restart is waited out (lib/retry.mjs); lease lost, revoked and 4xx fail at once. */
   async start(entry) {
-    const end = Date.now() + 25_000;
-    for (let i = 0; ; i++) {
-      try {
-        await this.api.request('POST', `/jobs/${entry.id}/start`, {}, { signal: entry.abort.signal });
-        return;
-      } catch (e) {
-        if (e instanceof LeaseLostError || e instanceof RevokedError || (e instanceof HttpError && !e.retryable) || Date.now() > end || entry.abort.signal.aborted) throw e;
-        await new Promise((r) => setTimeout(r, Math.min(4000, 500 * 2 ** i)));
-      }
-    }
+    const signal = entry.abort.signal;
+    await withRetry(() => this.api.request('POST', `/jobs/${entry.id}/start`, {}, { signal }), { signal, retryMs: this.t.serverRetryMs });
   }
 
   makeEntry({ id, type, slot, data, secrets, dir, attempt }) {
@@ -223,7 +216,7 @@ export class Runner {
         entry.released = true;
       },
       upload: (files) => raceAbort(uploadFiles(entry.id, files, {
-        db: self.db, api: self.api, signal: sig, fetchImpl: self.fetchImpl, retryMs: self.t.uploadRetryMs,
+        db: self.db, api: self.api, signal: sig, fetchImpl: self.fetchImpl, retryMs: self.t.serverRetryMs,
       })),
       removeWorkDir: () => self.removeWorkDir(entry.id, entry.dir),
       waitLoginCode: (ms) => raceAbort(new Promise((resolve, reject) => {

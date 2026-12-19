@@ -7,7 +7,7 @@ import path from 'node:path';
 import http from 'node:http';
 import crypto from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { cleanKit, cleanHost, fetchKit, kitPrompt, applyHostToReel, NARRATOR_TEMPLATES, MAX_KIT_IMAGE, brandColours, missingCharacters, BRAND_GUIDE } from '../lib/jobs/kit.mjs';
+import { cleanKit, cleanHost, fetchKit, fetchKitFile, kitPrompt, applyHostToReel, NARRATOR_TEMPLATES, MAX_KIT_IMAGE, brandColours, missingCharacters, BRAND_GUIDE } from '../lib/jobs/kit.mjs';
 import { cleanCustomStyle, ensureCustomStyle, cachePaths, unpackBundle, packStyle } from '../lib/jobs/custom_style.mjs';
 import { isStudioStyle, studioPrompt, studioArgs, charactersFixPrompt, sceneSources } from '../lib/jobs/studio_render.mjs';
 import { drawArgs, drawCommand, extractSvg, run as kitDrawRun } from '../lib/jobs/kit_draw.mjs';
@@ -72,6 +72,53 @@ test('fetchKit: files land in assets/kit/, oversize files fail; host goes into r
     assert.equal(fs.existsSync(path.join(proj, 'assets', 'kit', 'big.png')), false);
     await assert.rejects(fetchKit(cleanKit({ files: [{ name: 'gone', url: `${srv.url}/gone.png`, ext: 'png' }] }), proj), (e) => e.type === 'not_found');
   } finally { srv.close(); fs.rmSync(proj, { recursive: true, force: true }); }
+});
+
+test('fetchKitFile: a restarting server (503 a few times, then 200) is waited out; 403/404 fail at once', async () => {
+  const png = Buffer.from('89504e470d0a1a0a', 'hex');
+  const hits = {};
+  let down = 3;
+  const srv = http.createServer((req, res) => {
+    hits[req.url] = (hits[req.url] || 0) + 1;
+    if (req.url === '/flaky.png' && down-- > 0) { res.writeHead(503, { 'content-type': 'text/plain' }); return res.end('The server is starting'); }
+    if (req.url === '/flaky.png') { res.writeHead(200, { 'content-length': png.length }); return res.end(png); }
+    if (req.url === '/down.png') { res.writeHead(503); return res.end(); }
+    if (req.url === '/denied.png') { res.writeHead(403); return res.end(); }
+    res.writeHead(404); res.end();
+  });
+  await new Promise((ok) => srv.listen(0, '127.0.0.1', ok));
+  const url = `http://127.0.0.1:${srv.address().port}`;
+  const dir = tmpdir('rc-kit-retry-');
+  const waits = [];
+  const sleep = (ms) => { waits.push(ms); return Promise.resolve(); };
+  try {
+    const dest = await fetchKitFile({ file: 'desk.png', kind: 'background', url: `${url}/flaky.png` }, dir, { sleep, retryMs: 60_000 });
+    assert.deepEqual(fs.readFileSync(dest), png);
+    assert.equal(hits['/flaky.png'], 4);
+    assert.deepEqual(waits, [1000, 2000, 4000]);   // backoff 1, 2, 4 ... 30 s
+    // the window ends: the job fails with the server's status
+    await assert.rejects(fetchKitFile({ file: 'x.png', kind: 'photo', url: `${url}/down.png` }, dir, { sleep: () => new Promise((r) => setTimeout(r, 20)), retryMs: 100 }),
+      (e) => e.type === 'internal' && /HTTP 503/.test(e.message));
+    assert.ok(hits['/down.png'] >= 2);
+    // auth errors and 404: no retry
+    await assert.rejects(fetchKitFile({ file: 'y.png', kind: 'photo', url: `${url}/denied.png` }, dir, { sleep, retryMs: 60_000 }), (e) => e.type === 'not_found');
+    await assert.rejects(fetchKitFile({ file: 'z.png', kind: 'photo', url: `${url}/gone.png` }, dir, { sleep, retryMs: 60_000 }), (e) => e.type === 'not_found');
+    assert.equal(hits['/denied.png'], 1);
+    assert.equal(hits['/gone.png'], 1);
+    // connection refused (server not up yet) is waited out too
+    const port = srv.address().port;
+    srv.close();
+    await new Promise((r) => setTimeout(r, 50));
+    let tries = 0;
+    const srv2 = http.createServer((req, res) => { res.writeHead(200, { 'content-length': png.length }); res.end(png); });
+    const dest2 = await fetchKitFile({ file: 'late.png', kind: 'photo', url: `http://127.0.0.1:${port}/late.png` }, dir, {
+      retryMs: 60_000,
+      sleep: async () => { if (++tries === 2) await new Promise((ok) => srv2.listen(port, '127.0.0.1', ok)); },
+    });
+    assert.deepEqual(fs.readFileSync(dest2), png);
+    assert.ok(tries >= 2);
+    srv2.close();
+  } finally { srv.close(); fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
 test('kitPrompt: host options for narrator templates, files for ui.img, the logo / real people rule', () => {

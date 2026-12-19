@@ -1,8 +1,10 @@
 // Outbox (contract §8): progress, step, complete, fail, hello and log go through SQLite first and are sent in order
 // per job, retried with backoff (1, 2, 4 … 30 s + jitter). Progress rows collapse to the newest unsent one per job.
-// Live-log batches (kind log) are best effort: dropped after LOG_MAX_ATTEMPTS so they never hold up a job's steps.
+// Live-log batches (kind log) are best effort: dropped after LOG_MAX_ATTEMPTS so they never hold up a job's steps,
+// except while a restarting server (5xx/429/408/network) is waited out, up to the window of lib/retry.mjs.
 // A caller can await a row's reply (steps need the signed reply); rows survive a crash and are sent after restart.
 import { HttpError, LeaseLostError, RevokedError } from './http.mjs';
+import { isTransient, retryWindowMs } from './retry.mjs';
 import * as L from './log.mjs';
 
 const KIND_ENVELOPE = { step: 'step', hello: 'poll' };
@@ -99,8 +101,10 @@ export class Outbox {
         this.rejectJob(row.job_id, e);
         return;
       }
+      // a log batch is dropped after LOG_MAX_ATTEMPTS, but not while a restarting server is waited out (lib/retry.mjs)
+      const restarting = isTransient(e) && Date.now() - (row.created_at || 0) < (this.t.serverRetryMs ?? retryWindowMs());
       const retryable = (!(e instanceof HttpError) || e.retryable)
-        && !(row.kind === 'log' && (row.attempts || 0) + 1 >= LOG_MAX_ATTEMPTS);
+        && !(row.kind === 'log' && (row.attempts || 0) + 1 >= LOG_MAX_ATTEMPTS && !restarting);
       if (!retryable) {
         L.warn('outbox row dropped', { kind: row.kind, path: row.path, status: e.status, type: e.type });
         this.db.markSent(row.id);

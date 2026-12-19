@@ -27,6 +27,7 @@ import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { runProcess, wrapperEnv, isExecutable } from '../env.mjs';
 import { JobError } from '../claude.mjs';
+import { fetchRetry } from '../retry.mjs';
 import { mask } from '../mask.mjs';
 import { claudeLoop, stepUntil, lenTimeoutMs } from './common.mjs';
 import { makeArgs, cleanScript } from './render.mjs';
@@ -190,7 +191,7 @@ export function readCheck(stdout, strip = '') {
 async function download(url, dest, { signal, max }) {
   if (typeof url !== 'string' || !/^https?:\/\//.test(url)) throw new JobError('invalid_request', 'The voice-over link is missing.');
   let res;
-  try { res = await fetch(url, { signal: AbortSignal.any([signal, AbortSignal.timeout(5 * 60_000)]) }); } catch (e) {
+  try { res = await fetchRetry(url, {}, { signal, timeoutMs: 5 * 60_000 }); } catch (e) {
     if (signal.aborted) throw new JobError('canceled', 'Canceled.');
     throw new JobError('internal', `Could not download the voice-over: ${e.message}`);
   }

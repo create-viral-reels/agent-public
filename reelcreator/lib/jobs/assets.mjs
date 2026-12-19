@@ -10,6 +10,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { JobError } from '../claude.mjs';
+import { fetchRetry } from '../retry.mjs';
 
 export const MAX_ASSET = 5 * 1024 * 1024;
 export const MAX_ASSETS = 40;
@@ -34,14 +35,12 @@ export function cleanAsset(a, where = 'asset') {
 }
 
 /** Download one asset into dir/<file>; verifies size and sha256. Returns the absolute path. */
-export async function fetchAsset(a, dir, { signal } = {}) {
+export async function fetchAsset(a, dir, { signal, retryMs, sleep } = {}) {
   const dest = path.join(dir, a.file);
   if (!dest.startsWith(path.resolve(dir) + path.sep)) throw bad(`bad asset file name ${a.file}`);
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const sigs = [AbortSignal.timeout(TIMEOUT_MS)];
-  if (signal) sigs.push(signal);
   let res;
-  try { res = await fetch(a.url, { signal: AbortSignal.any(sigs), redirect: 'error' }); } catch (e) {
+  try { res = await fetchRetry(a.url, { redirect: 'error' }, { signal, timeoutMs: TIMEOUT_MS, retryMs, sleep }); } catch (e) {
     if (signal && signal.aborted) throw new JobError('canceled', 'Canceled.');
     throw new JobError('internal', `Could not download the brand asset "${a.file}": ${e.message}`);
   }

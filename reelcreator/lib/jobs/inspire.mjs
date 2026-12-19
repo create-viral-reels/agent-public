@@ -7,6 +7,7 @@ import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { runProcess, wrapperEnv, isExecutable } from '../env.mjs';
 import { JobError } from '../claude.mjs';
+import { fetchRetry } from '../retry.mjs';
 import { claudeLoop, stepUntil, DONE } from './common.mjs';
 import { specWithModules } from './modules.mjs';
 import * as L from '../log.mjs';
@@ -25,7 +26,7 @@ export async function download(input, dir, { signal }) {
   const dest = path.join(dir, `input.${ext}`);
   let res;
   try {
-    res = await fetch(input.url, { signal: AbortSignal.any([signal, AbortSignal.timeout(15 * 60_000)]) });
+    res = await fetchRetry(input.url, {}, { signal, timeoutMs: 15 * 60_000 });
   } catch (e) {
     if (signal.aborted) throw new JobError('canceled', 'Canceled.');
     throw new JobError('internal', `Could not download the video: ${e.message}`);

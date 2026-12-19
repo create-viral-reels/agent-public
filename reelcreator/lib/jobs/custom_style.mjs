@@ -10,6 +10,7 @@ import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { runProcess, wrapperEnv } from '../env.mjs';
 import { JobError } from '../claude.mjs';
+import { fetchRetry } from '../retry.mjs';
 
 export const CUSTOM_ID = /^c-[a-z2-7]{8}$/;   // `c-` + 8 lowercase base32 characters
 export const MAX_BUNDLE = 200 * 1024 * 1024;
@@ -83,7 +84,7 @@ export async function unpackBundle(bundle, dest, id, { signal } = {}) {
 
 async function download(url, dest, { signal } = {}) {
   let res;
-  try { res = await fetch(url, { signal: AbortSignal.any([AbortSignal.timeout(10 * 60_000), ...(signal ? [signal] : [])]), redirect: 'error' }); }
+  try { res = await fetchRetry(url, { redirect: 'error' }, { signal, timeoutMs: 10 * 60_000 }); }
   catch (e) {
     if (signal && signal.aborted) throw new JobError('canceled', 'Canceled.');
     throw new JobError('internal', `Could not download the custom template: ${e.message}`);
