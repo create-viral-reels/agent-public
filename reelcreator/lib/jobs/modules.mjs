@@ -134,6 +134,10 @@ export function settingsLines(m) {
   } else if (m.id === 'logo') {
     const b = logoBox(s.position, s.size);
     L.push(`Settings for this reel: position ${b.position}, size ${b.size} (the box x ${b.x}, y ${b.y}, ${b.w} x ${b.h} px in the 1080x1920 frame).`);
+  } else if (m.id === 'pencil_hand') {
+    const p = pencilSettings(m);
+    L.push(`Settings for this reel: hand ${p.hand}, paper ${p.paper}, speed ${p.speed}, ${p.flip ? 'left hand (from the bottom left)' : 'right hand (from the bottom right)'}.`);
+    if (s.hand === 'photo' && p.hand === 'drawn') L.push('No hand photo was given: the engine uses its drawn hand.');
   } else {
     const kv = Object.entries(s).filter(([, v]) => v !== '' && v != null).map(([k, v]) => `${k} ${typeof v === 'object' ? JSON.stringify(v) : v}`);
     if (kv.length) L.push(`Settings for this reel: ${kv.join(', ')}.`);
@@ -144,10 +148,51 @@ export function settingsLines(m) {
       L.push('Stats (use exactly these, never other numbers):');
       for (const x of stats.slice(0, 6)) L.push(`- ${x.number}${x.label ? ` ${x.label}` : ''}${x.source ? ` (source: ${x.source})` : ''}`);
     } else L.push('No stats were given: show no proof number.');
-  } else {
+  } else if (m.id !== 'pencil_hand') {   // pencil_hand: its hand item is for the engine (reel.json), not the AI
     for (const [k, v] of Object.entries(m.items)) if (k !== 'cta') L.push(`${k}: ${JSON.stringify(v).slice(0, 600)}`);
   }
   return L;
+}
+
+// ── Pencil hand (module "pencil_hand", engine studio/engine/pencil-hand.js) ──
+const PENCIL = { hand: ['drawn', 'photo'], paper: ['white', 'cream', 'notebook'], speed: ['slow', 'normal', 'fast'] };
+const unit = (v, d, a, b) => (typeof v === 'number' && Number.isFinite(v) ? Math.min(b, Math.max(a, v)) : d);
+
+/** The checked settings of the pencil_hand module: {hand: 'drawn'|'photo', paper, speed, flip} (photo only with a hand item). */
+export function pencilSettings(m, kit) {
+  const s = (m && m.settings) || {}, pick = (k) => (PENCIL[k].includes(s[k]) ? s[k] : PENCIL[k][k === 'speed' ? 1 : 0]);
+  const photo = pick('hand') === 'photo' && !!(m.items && m.items.hand && typeof m.items.hand === 'object') && (!kit || !!handFile(m, kit));
+  return { hand: photo ? 'photo' : 'drawn', paper: pick('paper'), speed: pick('speed'), flip: s.flip === true };
+}
+
+/** The kit file of the hand photo: data.modules[].hand.file (or .key = the file name), else the first kind "hand" file. */
+function handFile(m, kit) {
+  const files = ((kit && kit.files) || []).filter((f) => f.kind === 'hand' && /^(png|webp)$/.test(f.ext));
+  const h = (m.items && m.items.hand) || {};
+  return files.find((f) => f.file === h.file || f.name === h.file) || files.find((f) => f.name === h.key) || files[0] || null;
+}
+
+/**
+ * reel.json "pencilHand" (pencil_hand ON, modules mode): {hand: "drawn" | {src, tipX, tipY, axisDeg, scale, flip}, paper,
+ * speed, flip}. A photo hand needs its kit file (already downloaded: f.rel), else the drawn hand. Returns the object, or null.
+ */
+export function applyPencilHandToReel(proj, mods, kit) {
+  if (!mods || mods.mode !== 'modules') return null;
+  const m = mods.on.find((x) => x.id === 'pencil_hand');
+  if (!m) return null;
+  const p = pencilSettings(m, kit || { files: [] });   // no kit: no hand file, the drawn hand
+  let hand = 'drawn';
+  if (p.hand === 'photo') {
+    const f = handFile(m, kit), h = m.items.hand;
+    hand = { src: f.rel || `assets/kit/${f.file}`, tipX: unit(h.tipX, 0.1, 0, 1), tipY: unit(h.tipY, 0.1, 0, 1), axisDeg: unit(h.axisDeg, 45, -360, 360), scale: unit(h.scale, 0.45, 0.1, 3), flip: h.flip === true };
+  }
+  const out = { hand, paper: p.paper, speed: p.speed, flip: p.flip };
+  const rf = path.join(proj, 'reel.json');
+  let reel;
+  try { reel = JSON.parse(fs.readFileSync(rf, 'utf8')); } catch { return null; }
+  reel.pencilHand = out;
+  fs.writeFileSync(rf, JSON.stringify(reel, null, 2) + '\n');
+  return out;
 }
 
 /** The guide text of one module (engine guides/<guide>), or a short fallback. */
@@ -198,7 +243,7 @@ export function filterKit(kit, mods) {
     delete out.characters; delete out.presence;
     for (const f of kit.files) if (f.kind === 'character') drop.add(f.file);
   }
-  const kinds = [['props', ['prop']], ['backgrounds', ['background']], ['logo', ['logo', 'logo-dark', 'logo-light']], ['my_clips', ['clip']]];
+  const kinds = [['props', ['prop']], ['backgrounds', ['background']], ['logo', ['logo', 'logo-dark', 'logo-light']], ['my_clips', ['clip']], ['pencil_hand', ['hand']]];
   for (const [id, ks] of kinds) if (off(id)) for (const f of kit.files) if (ks.includes(f.kind)) drop.add(f.file);
   if (off('mascot')) out.host = null;
   out.files = kit.files.filter((f) => !drop.has(f.file));

@@ -25,7 +25,7 @@ export const MAX_KIT_IMAGE = 5 * 1024 * 1024;
 export const MAX_KIT_CLIP = 50 * 1024 * 1024;
 export const MAX_KIT_CLIPS_USED = 3;     // clips the agent turns into footage before Claude (first 15 s each)
 export const KIT_NAME = /^[a-z0-9][a-z0-9-]{0,59}$/;
-export const KIT_KINDS = ['logo', 'logo-dark', 'logo-light', 'character', 'prop', 'background', 'photo', 'clip', 'image', 'font'];
+export const KIT_KINDS = ['logo', 'logo-dark', 'logo-light', 'character', 'prop', 'background', 'photo', 'clip', 'image', 'font', 'hand'];
 const IMAGE_EXTS = ['png', 'jpg', 'jpeg', 'webp', 'svg'];
 const CLIP_EXTS = ['mp4', 'mov'];
 const FONT_EXTS = ['woff2', 'ttf'];
@@ -274,7 +274,7 @@ export function kitPrompt(kit, style, { footage = [], theme = null, modules = fa
   if (!modules && kit && kit.presence && (chars.length || kit.presence.level === 'none')) L.push(...presencePrompt(kit.presence, chars));
   const charFiles = new Set(chars.flatMap((c) => Object.values(c.poses)));
   const line = (f) => `  ${f.rel || `assets/kit/${f.file}`} (${f.kind})${f.note ? ` — "${f.note.replace(/"/g, "'")}"` : ''}`;
-  const pics = files.filter((f) => f.kind !== 'clip' && f.kind !== 'font' && !charFiles.has(f.file));
+  const pics = files.filter((f) => f.kind !== 'clip' && f.kind !== 'font' && f.kind !== 'hand' && !charFiles.has(f.file));   // a hand photo: the engine draws it (pencil_hand)
   const props = pics.filter((f) => f.kind === 'prop');
   const bgs = pics.filter((f) => f.kind === 'background');
   const logos = pics.filter((f) => LOGO_KINDS.includes(f.kind));

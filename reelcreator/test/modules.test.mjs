@@ -7,6 +7,7 @@ import path from 'node:path';
 import {
   loadRegistry, cleanModules, resolveModules, buildModulesMd, writeModulesMd, filterKit, applyReelSwitches,
   runChecks, CHECKS, neededCharacters, specWithModules, FALLBACK, legacyVisualKeys, settingsLines, logoBox,
+  applyPencilHandToReel, pencilSettings,
 } from '../lib/jobs/modules.mjs';
 import { cleanKit, kitPrompt, applyLogoToReel } from '../lib/jobs/kit.mjs';
 import { studioArgs, studioPrompt } from '../lib/jobs/studio_render.mjs';
@@ -257,5 +258,46 @@ test('logo module: MODULES.md gives the box; the studio reel.json gets the engin
     assert.match(p, /the engine already draws it as the corner mark \(bottom-left, large/);
     assert.match(p, /Do NOT add another corner logo/);
     assert.match(kitPrompt(kit, 'aurora-glass', { modules: true }), /small, on the end card or in a corner/);   // no mark: as before
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('pencil_hand: reel.json pencilHand from the lease (drawn, photo, fallback), hand file kept only when ON, MODULES.md lines', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rc-ph-'));
+  try {
+    const reg = { v: 1, modules: [...FALLBACK, { id: 'pencil_hand', name: 'Pencil hand', description: '', guide: 'modules/pencil_hand.md', check: null, legacyVisualKey: null }], source: 'engine' };
+    const kit = cleanKit({ files: [{ name: 'my-hand', kind: 'hand', url: 'https://s/h', ext: 'png' }, { name: 'diya', kind: 'prop', url: 'https://s/d', ext: 'png' }] });
+    assert.equal(kit.files[0].kind, 'hand');
+    for (const f of kit.files) f.rel = `assets/kit/${f.file}`;
+    const write = () => fs.writeFileSync(path.join(dir, 'reel.json'), JSON.stringify({ name: 'x', style: 'paper-steps' }));
+    const read = () => JSON.parse(fs.readFileSync(path.join(dir, 'reel.json'), 'utf8'));
+    const hand = { key: 'my-hand', file: 'my-hand.png', tipX: 0.12, tipY: 0.3, axisDeg: 40, scale: 0.5, flip: true };
+    // photo with its kit file
+    write();
+    let mods = resolveModules({ modules: [{ id: 'pencil_hand', settings: { hand: 'photo', paper: 'notebook', speed: 'fast', flip: true }, hand }, { id: 'props' }] }, reg);
+    assert.deepEqual(applyPencilHandToReel(dir, mods, filterKit(kit, mods)), { hand: { src: 'assets/kit/my-hand.png', tipX: 0.12, tipY: 0.3, axisDeg: 40, scale: 0.5, flip: true }, paper: 'notebook', speed: 'fast', flip: true });
+    assert.equal(read().pencilHand.hand.src, 'assets/kit/my-hand.png');
+    assert.equal(read().name, 'x');
+    // the hand file is not offered to the AI as an image
+    assert.doesNotMatch(kitPrompt(filterKit(kit, mods), 'paper-steps', { modules: true }), /my-hand/);
+    // MODULES.md: the settings, no JSON of the hand item
+    const lines = settingsLines(mods.on[0]).join('\n');
+    assert.match(lines, /hand photo, paper notebook, speed fast, left hand/);
+    assert.doesNotMatch(lines, /tipX/);
+    // photo but no hand item (or no hand file): the drawn hand; defaults
+    write();
+    mods = resolveModules({ modules: [{ id: 'pencil_hand', settings: { hand: 'photo' } }] }, reg);
+    assert.deepEqual(applyPencilHandToReel(dir, mods, filterKit(kit, mods)), { hand: 'drawn', paper: 'white', speed: 'normal', flip: false });
+    assert.match(settingsLines(mods.on[0]).join('\n'), /No hand photo was given: the engine uses its drawn hand\./);
+    mods = resolveModules({ modules: [{ id: 'pencil_hand', settings: { hand: 'photo', speed: 'warp' }, hand }] }, reg);
+    assert.deepEqual(pencilSettings(mods.on[0], { files: [] }), { hand: 'drawn', paper: 'white', speed: 'normal', flip: false });
+    assert.equal(applyPencilHandToReel(dir, mods, null).hand, 'drawn');
+    // OFF: no pencilHand, the hand file is dropped from the kit; legacy (no data.modules): nothing
+    write();
+    mods = resolveModules({ modules: [{ id: 'props' }] }, reg);
+    assert.equal(applyPencilHandToReel(dir, mods, kit), null);
+    assert.equal(read().pencilHand, undefined);
+    assert.deepEqual(filterKit(kit, mods).files.map((f) => f.kind), ['prop']);
+    assert.equal(applyPencilHandToReel(dir, resolveModules({}, reg), kit), null);
+    assert.equal(read().pencilHand, undefined);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });

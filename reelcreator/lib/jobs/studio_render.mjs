@@ -22,7 +22,7 @@ import { MAX_LEN_SEC, lenTimeoutMs, lenTimeoutSec } from './common.mjs';
 import { cleanKit, fetchKit, applyHostToReel, applyLogoToReel, kitPrompt, BRAND_GUIDE, MAX_KIT_CLIPS_USED } from './kit.mjs';
 import { cleanCustomStyle, ensureCustomStyle, CUSTOM_ID } from './custom_style.mjs';
 import { cleanVisuals, visualsPrompt, fromStudioScan } from './presence.mjs';
-import { loadRegistry, resolveModules, isOn, filterKit, writeModulesMd, applyReelSwitches, modulesPromptLine, legacyVisualKeys, runChecks, presenceCheck } from './modules.mjs';
+import { loadRegistry, resolveModules, isOn, filterKit, writeModulesMd, applyReelSwitches, modulesPromptLine, legacyVisualKeys, runChecks, presenceCheck, applyPencilHandToReel } from './modules.mjs';
 
 const STYLE_ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const LANGS = { hinglish: 'hinglish', hi: 'hi', en: 'en' };
@@ -269,6 +269,9 @@ export async function run(ctx) {
     }
     log('info', `Kit: ${kit.files.length} file(s)${kit.host ? ', host look' : ''}${footage.length ? `, ${footage.length} clip(s) as footage` : ''}`);
   }
+  // the pencil hand (module pencil_hand ON): the engine draws the hand, the paper and the graphite (reel.json pencilHand)
+  const pencil = applyPencilHandToReel(proj, mods, kit);
+  if (pencil) log('info', `Pencil hand: ${pencil.hand === 'drawn' ? 'drawn hand' : 'photo hand'}, ${pencil.paper} paper, ${pencil.speed}${pencil.flip ? ', left hand' : ''}`);
   // voice (optional): the key goes to this one process only
   const key = ctx.secrets.elevenKey || '';
   let voiced = false;
