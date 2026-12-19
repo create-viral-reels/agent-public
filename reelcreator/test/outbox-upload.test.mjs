@@ -16,6 +16,7 @@ import { identityFromSeed } from '../lib/sign.mjs';
 import { uploadFiles } from '../lib/upload.mjs';
 import { JobError } from '../lib/claude.mjs';
 import { Agent } from '../lib/agent.mjs';
+import { initLog } from '../lib/log.mjs';
 
 async function paired(t, so = {}) {
   const S = await startFakeServer(so);
@@ -89,7 +90,7 @@ test('upload: multipart resumes after a failure without re-sending finished part
     { name: 'cover.jpg', kind: 'cover', path: small, contentType: 'image/jpeg' }];
   // part 3 fails 3 times in a row: the first run gives up after parts 1-2
   S.failNext((req, p) => req.method === 'PUT' && req.url.includes('part=3'), 500, null, 3);
-  const deps = { db, api, sleep: () => Promise.resolve() };
+  const deps = { db, api, retryMs: 0, sleep: () => Promise.resolve() };   // retryMs 0: no waiting out a down server
   await assert.rejects(uploadFiles(jobId, files, deps), (e) => e instanceof JobError && e.type === 'upload_failed');
   const rows = db.uploadsFor(jobId);
   assert.deepEqual(Object.keys(rows.find((r) => r.name === 'video.mp4').etags).map(Number), [1, 2]);
@@ -152,6 +153,89 @@ test('restart recovery: a running job with a dead pid goes back to the server (i
     assert.equal(fs.statSync(path.join(E.root, 'library', 'Reels', kept[1])).size, 1000);
   } finally {
     agent.stop();
+    await run;
+  }
+});
+
+// A deploy restarts the API: nginx answers 503 "The server is starting or not running" and connections are refused.
+const STARTING = { error: { type: 'unavailable', message: 'The server is starting or not running. Try again in a moment.' } };
+
+test('upload: a restarting server (503, 502, 504) is waited out; the upload then finishes', async (t) => {
+  const { S, E, db, api, agentId } = await paired(t);
+  const jobId = crypto.randomUUID();
+  S.st.jobs.set(jobId, { id: jobId, agentId, type: 'render', status: 'running', progress: [], steps: [] });
+  const file = path.join(E.root, 'video.mp4');
+  fs.writeFileSync(file, crypto.randomBytes(3000));
+  const files = [{ name: 'video.mp4', kind: 'video', path: file, contentType: 'video/mp4' }];
+  S.failNext((req, p) => p.endsWith(`/jobs/${jobId}/uploads`), 503, STARTING, 6);
+  S.failNext((req, p) => req.method === 'PUT' && p.startsWith('/s3/'), 502, null, 5);
+  S.failNext((req, p) => p.endsWith('/complete'), 504, null, 4);
+  const waits = [];
+  const out = await uploadFiles(jobId, files, { db, api, sleep: (ms) => { waits.push(ms); return Promise.resolve(); } });
+  assert.deepEqual(out.map((f) => [f.name, f.size]), [['video.mp4', 3000]]);
+  assert.equal(S.job(jobId).uploadsRequested, 1);
+  assert.equal([...S.st.files.values()].find((f) => f.jobId === jobId).status, 'ready');
+  assert.ok(waits.every((ms) => ms <= 30_000) && waits.length === 6 + 5 + 4, `waits ${waits}`);
+});
+
+test('upload: a server down past the retry window fails as upload_failed and keeps the files', async (t) => {
+  const { S, E, db, api, agentId } = await paired(t);
+  const jobId = crypto.randomUUID();
+  S.st.jobs.set(jobId, { id: jobId, agentId, type: 'render', status: 'running', progress: [], steps: [] });
+  const file = path.join(E.root, 'video.mp4');
+  fs.writeFileSync(file, 'v');
+  S.failNext((req, p) => p.endsWith(`/jobs/${jobId}/uploads`), 503, STARTING, 1000);
+  let n = 0;
+  const t0 = Date.now();
+  await assert.rejects(uploadFiles(jobId, [{ name: 'video.mp4', kind: 'video', path: file, contentType: 'video/mp4' }],
+    { db, api, retryMs: 300, sleep: () => { n++; return sleep(20); } }),
+  (e) => e instanceof JobError && e.type === 'upload_failed' && /server is starting/.test(e.message));
+  assert.ok(n >= 3 && Date.now() - t0 >= 300, `${n} waits`);
+  assert.ok(fs.existsSync(file));
+  // a 4xx that is not transient fails at once
+  S.st.failRules.length = 0;
+  S.failNext((req, p) => p.endsWith(`/jobs/${jobId}/uploads`), 400, { error: { type: 'invalid_request', message: 'bad' } }, 1);
+  await assert.rejects(uploadFiles(jobId, [{ name: 'video.mp4', kind: 'video', path: file, contentType: 'video/mp4' }],
+    { db, api, sleep: () => { throw new Error('no wait expected'); } }), (e) => e.status === 400);
+});
+
+test('Retry after an upload failure: the new job uploads the kept reel, no second render', async (t) => {
+  const { S, E, db, agentId } = await paired(t);
+  initLog(E.P.logFile);
+  E.env.RC_UPLOAD_RETRY_MS = '200';
+  E.setAuth({ loggedIn: true });
+  E.config({ render: { mode: 'ok' } });
+  const agent = new Agent({ env: E.env, db });
+  const run = agent.run();
+  try {
+    await S.waitFor(() => S.st.agents.get(agentId).hello, 10_000, 'hello');
+    const data = { style: 'headline-slam', scriptText: 'Line one.', lang: 'hinglish', lenSec: 15, title: 'T' };
+    // the server stays down while the first job uploads: it fails, its rendered files stay on the Mac
+    S.failNext((req, p) => /\/jobs\/[^/]+\/uploads$/.test(p), 503, STARTING, 1_000_000);
+    const a = S.lease(agentId, { type: 'render', data });
+    await S.waitFor(() => S.job(a).fail, 20_000, 'first job failed');
+    assert.equal(S.job(a).fail.type, 'upload_failed');
+    assert.match(S.job(a).fail.message, /server is starting/);
+    assert.ok(fs.existsSync(path.join(E.P.jobsDir, a, 'video.mp4')), 'the reel stays for a Retry');
+    assert.equal(E.reelCalls().length, 1);
+    S.st.failRules.length = 0;
+    // a sweep keeps it (an upload failure is kept 7 days, not 24 h)
+    agent.runner.t = { ...agent.runner.t, workDirTtlMs: 0 };
+    agent.runner.sweepWorkDirs();
+    assert.ok(fs.existsSync(path.join(E.P.jobsDir, a, 'video.mp4')));
+    // the panel's Retry: a new job with the same reel inputs (other lease extras differ)
+    const b = S.lease(agentId, { type: 'render', data: { ...data, projectName: 'p', kit: { x: 1 } } });
+    await S.waitFor(() => S.job(b).status === 'succeeded', 20_000, 'retry uploaded');
+    assert.equal(E.reelCalls().length, 1, 'no second render');
+    assert.deepEqual([...S.st.files.values()].filter((f) => f.jobId === b).map((f) => f.name).sort(),
+      ['captions.srt', 'cover.jpg', 'preview.mp4', 'video.mp4']);
+    assert.ok(!fs.existsSync(path.join(E.P.jobsDir, a)), 'moved out of the old job folder');
+    // a different reel is rendered as usual
+    const c = S.lease(agentId, { type: 'render', data: { ...data, scriptText: 'Other.' } });
+    await S.waitFor(() => S.job(c).status === 'succeeded', 20_000, 'other reel');
+    assert.equal(E.reelCalls().length, 2);
+  } finally {
+    agent.stop('test end');
     await run;
   }
 });

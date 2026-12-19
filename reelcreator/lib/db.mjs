@@ -107,7 +107,13 @@ export class Store {
     return Object.fromEntries(this.db.prepare('SELECT status, COUNT(*) n FROM jobs GROUP BY status').all().map((r) => [r.status, r.n]));
   }
   terminalJobsBefore(t) {
-    return this.db.prepare("SELECT id, work_dir FROM jobs WHERE status IN ('done','failed','canceled') AND updated_at < ? AND work_dir IS NOT NULL").all(t);
+    return this.db.prepare("SELECT id, work_dir, updated_at, error_json FROM jobs WHERE status IN ('done','failed','canceled') AND updated_at < ? AND work_dir IS NOT NULL").all(t)
+      .map((r) => ({ ...r, error: r.error_json ? JSON.parse(r.error_json) : null }));
+  }
+  /** Failed jobs of `type` whose error is upload_failed and whose work dir is still there (newest first). */
+  uploadFailedJobs(type) {
+    return this.db.prepare("SELECT * FROM jobs WHERE type=? AND status='failed' AND work_dir IS NOT NULL AND json_extract(error_json,'$.type')='upload_failed' ORDER BY updated_at DESC LIMIT 20").all(type)
+      .map((r) => ({ ...r, data: JSON.parse(r.data_json || '{}') }));
   }
   clearWorkDir(id) { this.db.prepare('UPDATE jobs SET work_dir=NULL WHERE id=?').run(id); }
 

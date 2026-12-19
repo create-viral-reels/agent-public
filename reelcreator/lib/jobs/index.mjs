@@ -45,6 +45,16 @@ const ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 class Canceled extends Error {}
 
+// The inputs that make a reel (server jobs/handlers/render.py LEASE_KEYS): equal keys = the same reel.
+const REEL_KEYS = ['style', 'scriptText', 'lang', 'lenSec', 'voiceId', 'music', 'draft', 'title', 'theme', 'overrides', 'characters'];
+const stable = (v) => (Array.isArray(v) ? v.map(stable)
+  : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, stable(v[k])])) : v);
+export function reelKey(data) {
+  const d = data || {};
+  if (typeof d.scriptText !== 'string' || !d.scriptText.trim()) return null;
+  return JSON.stringify(REEL_KEYS.map((k) => [k, stable(d[k] ?? null)]));
+}
+
 // The agent stopped or restarted during the job: the server puts it back in the queue without using an attempt
 // (an older server treats it as an ordinary retryable failure).
 export const INTERRUPTED = 'interrupted';
@@ -95,6 +105,7 @@ export class Runner {
     const secrets = job.secrets && typeof job.secrets === 'object' ? { elevenKey: typeof job.secrets.elevenKey === 'string' ? job.secrets.elevenKey : undefined } : {};
     const slot = JOB_SLOT[type];
     const dir = this.workDir(id);
+    let reuse = this.reusable(id, type, data, dir);
     // leaseUntil: unix seconds (W2 vectors) or an ISO string; stored as ms
     const lu = typeof job.leaseUntil === 'number' ? job.leaseUntil * 1000 : (job.leaseUntil ? Date.parse(job.leaseUntil) || null : null);
     this.db.insertJob({ id, type, data, attempt: job.attempt, leaseUntil: lu, workDir: dir });
@@ -114,19 +125,35 @@ export class Runner {
     if (secrets.elevenKey) remember(secrets.elevenKey);
     try {
       fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-      L.info('job leased', { jobId: id, type, attempt: job.attempt });
+      L.info('job leased', { jobId: id, type, attempt: job.attempt, ...(reuse ? { reuseOf: reuse.id } : {}) });
       try {
         await this.start(entry);
       } catch (e) {
         if (e instanceof LeaseLostError) { this.handleLeaseLost(entry); return; }
         if (e instanceof RevokedError) return;
         L.warn('job start failed', { jobId: id, error: e.message });
-        this.db.updateJob(id, { status: 'failed', error: { type: 'internal', message: 'start failed' } });
-        this.removeWorkDir(id, dir);
+        this.db.updateJob(id, { status: 'failed', error: reuse && reuse.dir === dir ? { type: 'upload_failed', message: 'start failed' } : { type: 'internal', message: 'start failed' } });
+        if (!(reuse && reuse.dir === dir)) this.removeWorkDir(id, dir);   // a finished reel of this job stays for the next lease
         return;   // the server requeues a lease that never started
       }
       this.db.updateJob(id, { status: 'running' });
-      await this.execute(entry, HANDLERS[type].run);
+      if (reuse && reuse.dir !== dir) {   // an earlier job's finished reel: move its files into this job's folder
+        try {
+          for (const n of fs.readdirSync(reuse.dir)) fs.renameSync(path.join(reuse.dir, n), path.join(dir, n));
+          this.removeWorkDir(reuse.id, reuse.dir);
+        } catch (e) {
+          L.warn('reuse move failed', { jobId: id, error: e.message });
+          reuse = null;
+        }
+      }
+      if (reuse && fs.existsSync(path.join(dir, 'result.json'))) {   // the reel is already rendered: upload it again, no new render
+        await this.execute(entry, (ctx) => {
+          ctx.log('info', 'This reel was already rendered on this Mac. Only the upload runs again.');
+          return HANDLERS[type].resume(ctx);
+        });
+      } else {
+        await this.execute(entry, HANDLERS[type].run);
+      }
     } finally {
       this.finishEntry(entry);
     }
@@ -196,7 +223,7 @@ export class Runner {
         entry.released = true;
       },
       upload: (files) => raceAbort(uploadFiles(entry.id, files, {
-        db: self.db, api: self.api, signal: sig, fetchImpl: self.fetchImpl,
+        db: self.db, api: self.api, signal: sig, fetchImpl: self.fetchImpl, retryMs: self.t.uploadRetryMs,
       })),
       removeWorkDir: () => self.removeWorkDir(entry.id, entry.dir),
       waitLoginCode: (ms) => raceAbort(new Promise((resolve, reject) => {
@@ -412,8 +439,37 @@ export class Runner {
     }
   }
 
-  /** Delete work dirs 24 h after a terminal state. */
+  /** Delete work dirs 24 h after a terminal state. A reel that failed only at upload stays longer (keepUploadFailedMs):
+   *  a Retry uploads it again without a new render (reusable()). */
   sweepWorkDirs() {
-    for (const r of this.db.terminalJobsBefore(Date.now() - this.t.workDirTtlMs)) this.removeWorkDir(r.id, r.work_dir);
+    const now = Date.now();
+    const keep = this.t.keepUploadFailedMs ?? 7 * 24 * 3600_000;
+    for (const r of this.db.terminalJobsBefore(now - this.t.workDirTtlMs)) {
+      if (r.error && r.error.type === 'upload_failed' && r.updated_at > now - keep) continue;
+      this.removeWorkDir(r.id, r.work_dir);
+    }
+  }
+
+  /**
+   * A finished render of this lease that only failed to upload, or null: the same job id again (a server requeue), or
+   * an earlier `render` job with the same reel inputs (the panel's Retry makes a new job). Its work dir holds
+   * result.json and the video. Never throws.
+   */
+  reusable(id, type, data, dir) {
+    try {
+      if (!HANDLERS[type] || !HANDLERS[type].resume) return null;
+      const ready = (d) => !!d && fs.existsSync(path.join(d, 'result.json')) && (type !== 'render' || fs.existsSync(path.join(d, 'video.mp4')));
+      const prev = this.db.getJob(id);
+      if (prev && prev.status === 'failed' && prev.error && prev.error.type === 'upload_failed' && ready(dir)) return { id, dir };
+      if (type !== 'render') return null;
+      const key = reelKey(data);
+      for (const j of this.db.uploadFailedJobs(type)) {
+        if (j.id === id || this.active.has(j.id) || reelKey(j.data) !== key) continue;
+        if (j.work_dir && j.work_dir.startsWith(this.P.jobsDir + path.sep) && ready(j.work_dir)) return { id: j.id, dir: j.work_dir };
+      }
+    } catch (e) {
+      L.warn('reuse check failed', { jobId: id, error: e.message });
+    }
+    return null;
   }
 }

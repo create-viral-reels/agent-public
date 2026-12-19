@@ -79,6 +79,8 @@ export function tunables(env = process.env) {
     stopGraceMs: num(env.RC_STOP_GRACE_MS, 20_000),             // on SIGTERM: time a running job gets to finish (plist ExitTimeOut 45 s)
     pruneEveryMs: num(env.RC_PRUNE_EVERY_MS, 60_000),
     workDirTtlMs: num(env.RC_WORKDIR_TTL_MS, 24 * 3600_000),
+    keepUploadFailedMs: num(env.RC_KEEP_UPLOAD_FAILED_MS, 7 * 24 * 3600_000),   // a reel that failed only at upload: kept for a Retry
+    uploadRetryMs: num(env.RC_UPLOAD_RETRY_MS, 15 * 60_000),                     // a down server is waited out this long (lib/upload.mjs)
     loginCodeWaitMs: num(env.RC_LOGIN_WAIT_MS, 15 * 60_000),
     loginUrlWaitMs: num(env.RC_LOGIN_URL_WAIT_MS, 45_000),
     loginResultWaitMs: num(env.RC_LOGIN_RESULT_WAIT_MS, 40_000),
