@@ -6,9 +6,9 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   loadRegistry, cleanModules, resolveModules, buildModulesMd, writeModulesMd, filterKit, applyReelSwitches,
-  runChecks, CHECKS, neededCharacters, specWithModules, FALLBACK, legacyVisualKeys,
+  runChecks, CHECKS, neededCharacters, specWithModules, FALLBACK, legacyVisualKeys, settingsLines, logoBox,
 } from '../lib/jobs/modules.mjs';
-import { cleanKit, kitPrompt } from '../lib/jobs/kit.mjs';
+import { cleanKit, kitPrompt, applyLogoToReel } from '../lib/jobs/kit.mjs';
 import { studioArgs, studioPrompt } from '../lib/jobs/studio_render.mjs';
 import { cleanVisuals } from '../lib/jobs/presence.mjs';
 
@@ -238,4 +238,24 @@ test('cleanModules: absent → null (legacy); strings, settings and items are cl
   assert.deepEqual(m.map((x) => x.id), ['map', 'comment_cta']);
   assert.equal(m[1].settings.word, 'GO NOW');
   assert.equal(m[1].settings.gift.length, 200);
+});
+
+test('logo module: MODULES.md gives the box; the studio reel.json gets the engine mark; the prompt says do not add one', () => {
+  assert.deepEqual(settingsLines({ id: 'logo', settings: { position: 'bottom-right', size: 'medium' }, items: {} }),
+    ['Settings for this reel: position bottom-right, size medium (the box x 700, y 1410, 180 x 90 px in the 1080x1920 frame).']);
+  assert.match(settingsLines({ id: 'logo', settings: {}, items: {} })[0], /position top-right, size small \(the box x 880, y 240, 120 x 60 px/);
+  assert.deepEqual(logoBox('top-center', 'large'), { position: 'top-center', size: 'large', x: 420, y: 240, w: 240, h: 120 });
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rc-logo-'));
+  try {
+    fs.writeFileSync(path.join(dir, 'reel.json'), JSON.stringify({ style: 'aurora-glass' }));
+    const kit = { files: [{ file: 'l.png', kind: 'logo-light', rel: 'assets/kit/l.png' }, { file: 'g.png', kind: 'logo', rel: 'assets/kit/g.png' }] };
+    const mark = applyLogoToReel(dir, kit, { position: 'bottom-left', size: 'large' });
+    assert.deepEqual(mark, { dark: 'assets/kit/g.png', light: 'assets/kit/l.png', position: 'bottom-left', size: 'large' });
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, 'reel.json'), 'utf8')).logo, mark);
+    assert.equal(applyLogoToReel(dir, { files: [{ file: 'p.png', kind: 'prop' }] }, { position: 'top-left', size: 'small' }), null);
+    const p = kitPrompt(kit, 'aurora-glass', { modules: true, logoMark: mark });
+    assert.match(p, /the engine already draws it as the corner mark \(bottom-left, large/);
+    assert.match(p, /Do NOT add another corner logo/);
+    assert.match(kitPrompt(kit, 'aurora-glass', { modules: true }), /small, on the end card or in a corner/);   // no mark: as before
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });

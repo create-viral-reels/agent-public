@@ -110,6 +110,15 @@ export function resolveModules(d, reg, kit = d && d.kit) {
 export const isOn = (mods, id) => !!(mods && mods.on.some((m) => m.id === id));
 export const isOff = (mods, id) => !!(mods && mods.mode === 'modules' && !isOn(mods, id));
 
+// The corner logo boxes (module "logo"): keep in step with the engine (studio/engine/logo.js, runtime/core.js).
+const LOGO_POS = ['top-left', 'top-right', 'bottom-left', 'bottom-right', 'top-center'];
+const LOGO_BOX = { small: [120, 60], medium: [180, 90], large: [240, 120] };
+export function logoBox(position, size) {
+  const p = LOGO_POS.includes(position) ? position : 'top-right', z = LOGO_BOX[size] ? size : 'small', [w, h] = LOGO_BOX[z];
+  const x = p.endsWith('left') ? 80 : p === 'top-center' ? Math.round((1080 - w) / 2) : 1080 - (p === 'bottom-right' ? 200 : 80) - w;
+  return { position: p, size: z, x, y: p.startsWith('top') ? 240 : 1500 - h, w, h };
+}
+
 /** The "Settings for this reel" lines of one module. */
 export function settingsLines(m) {
   const s = m.settings || {}, L = [];
@@ -122,6 +131,9 @@ export function settingsLines(m) {
     const cta = m.items.cta && typeof m.items.cta === 'object' ? m.items.cta : {};
     const word = s.word || cta.word, gift = s.gift || cta.gift;
     if (word) L.push(`Settings for this reel: word "${word}"${gift ? `, gift "${gift}"` : ''}.`, `End card text: Comment ${word}${gift ? ` and I send you ${gift}` : ''} (in the reel language).`);
+  } else if (m.id === 'logo') {
+    const b = logoBox(s.position, s.size);
+    L.push(`Settings for this reel: position ${b.position}, size ${b.size} (the box x ${b.x}, y ${b.y}, ${b.w} x ${b.h} px in the 1080x1920 frame).`);
   } else {
     const kv = Object.entries(s).filter(([, v]) => v !== '' && v != null).map(([k, v]) => `${k} ${typeof v === 'object' ? JSON.stringify(v) : v}`);
     if (kv.length) L.push(`Settings for this reel: ${kv.join(', ')}.`);

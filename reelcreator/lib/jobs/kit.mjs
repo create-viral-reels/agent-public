@@ -203,6 +203,24 @@ export function applyHostToReel(proj, host) {
 export const BRAND_GUIDE = 'studio/guides/brand-kit.md';
 const LOGO_KINDS = ['logo', 'logo-dark', 'logo-light'];
 
+/**
+ * The engine-drawn corner logo (module "logo" ON, modules mode): reel.json logo {dark?, light?, position, size} from the
+ * kit's logo files (logo-dark / logo-light, else logo for both). The CVR Studio engine draws the mark (engine/logo.js).
+ * Returns the written object, or null when the kit has no logo file.
+ */
+export function applyLogoToReel(proj, kit, placement) {
+  const files = (kit && kit.files) || [];
+  const rel = (k) => { const f = files.find((x) => x.kind === k); return f ? (f.rel || `assets/kit/${f.file}`) : null; };
+  const dark = rel('logo-dark') || rel('logo'), light = rel('logo-light') || rel('logo');
+  if (!dark && !light) return null;
+  const logo = { ...(dark ? { dark } : {}), ...(light ? { light } : {}), position: placement.position, size: placement.size };
+  const rf = path.join(proj, 'reel.json');
+  const reel = JSON.parse(fs.readFileSync(rf, 'utf8'));
+  reel.logo = logo;
+  fs.writeFileSync(rf, JSON.stringify(reel, null, 2) + '\n');
+  return logo;
+}
+
 /** theme.base {bg, ink, accent, accent2?} of the lease (brand colours), checked, or null. */
 export function brandColours(theme) {
   const b = theme && typeof theme === 'object' && !Array.isArray(theme) ? theme.base : null;
@@ -227,7 +245,7 @@ export function missingCharacters(kit, sources) {
  * The brand kit section of the studio prompt ('' when there is no kit and no brand colours). `footage`: clip names
  * added as footage. `theme`: the lease theme (brand colours when it has a base).
  */
-export function kitPrompt(kit, style, { footage = [], theme = null, modules = false } = {}) {
+export function kitPrompt(kit, style, { footage = [], theme = null, modules = false, logoMark = null } = {}) {
   const colours = brandColours(theme);
   if (!kit && !colours) return '';
   const files = (kit && kit.files) || [];
@@ -272,7 +290,11 @@ export function kitPrompt(kit, style, { footage = [], theme = null, modules = fa
     for (const f of other) L.push(line(f));
     L.push('  Photos are theirs: use the ones that fit the script.');
   }
-  if (logos.length) {
+  if (logos.length && logoMark) {
+    L.push(`- Logo: the engine already draws it as the corner mark (${logoMark.position}, ${logoMark.size}; reel.json logo). Do NOT add another corner logo in the scenes.`);
+    L.push('  Keep text out of that corner when you can: the mark hides itself under text. On the end card you may show the logo bigger:');
+    for (const f of logos) L.push(line(f));
+  } else if (logos.length) {
     L.push('- Logo (the creator\'s own; small, on the end card or in a corner; logo-dark is for dark grounds, logo-light for light grounds):');
     for (const f of logos) L.push(line(f));
     L.push('  Logos are the creator\'s own: a small logo on the end card is fine.');

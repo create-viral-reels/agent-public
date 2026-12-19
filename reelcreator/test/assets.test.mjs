@@ -10,7 +10,7 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { cleanAsset, fetchAsset, fetchAssetList } from '../lib/jobs/assets.mjs';
 import { prepareAssets, prepareInputs } from '../lib/jobs/carousel_render.mjs';
-import { makeArgs, fetchLogos, run as runRender } from '../lib/jobs/render.mjs';
+import { makeArgs, fetchLogos, logoPlacement, run as runRender } from '../lib/jobs/render.mjs';
 import { externalRefs } from '../lib/jobs/hf_render.mjs';
 
 const FIX = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures');
@@ -87,8 +87,13 @@ test('hf_render: brandAssets land in proj/assets/brand and their paths pass the 
 test('render: logos {dark, light} → --logo-dark / --logo-light; the old data.logo fills both slots', async () => {
   const o = { scriptFile: '/j/s.txt', projDir: '/j/proj' };
   assert.ok(!makeArgs({ style: 'a' }, o).some((a) => a.startsWith('--logo')));
-  assert.deepEqual(makeArgs({ style: 'a' }, { ...o, logoFiles: { dark: '/j/brand/d.svg', light: '/j/brand/l.png' } }).slice(-4), ['--logo-dark', '/j/brand/d.svg', '--logo-light', '/j/brand/l.png']);
-  assert.deepEqual(makeArgs({ style: 'a' }, { ...o, logoFiles: { light: '/j/brand/l.png' } }).slice(-2), ['--logo-light', '/j/brand/l.png']);
+  assert.deepEqual(makeArgs({ style: 'a' }, { ...o, logoFiles: { dark: '/j/brand/d.svg', light: '/j/brand/l.png' } }).slice(-8), ['--logo-dark', '/j/brand/d.svg', '--logo-light', '/j/brand/l.png', '--logo-position', 'top-right', '--logo-size', 'small']);
+  assert.deepEqual(makeArgs({ style: 'a' }, { ...o, logoFiles: { light: '/j/brand/l.png' } }).slice(-6, -4), ['--logo-light', '/j/brand/l.png']);
+  // where and how big: data.logoPlacement, else data.logos.position/size, else the logo module settings; bad → defaults
+  assert.deepEqual(makeArgs({ style: 'a', logoPlacement: { position: 'bottom-left', size: 'large' } }, { ...o, logoFiles: { light: '/l.png' } }).slice(-4), ['--logo-position', 'bottom-left', '--logo-size', 'large']);
+  assert.deepEqual(logoPlacement({ modules: [{ id: 'logo', settings: { position: 'top-center', size: 'medium' } }] }), { position: 'top-center', size: 'medium' });
+  assert.deepEqual(logoPlacement({ logos: { position: 'bottom-right' }, modules: [{ id: 'logo', settings: { size: 'large' } }] }), { position: 'bottom-right', size: 'large' });
+  assert.deepEqual(logoPlacement({ logoPlacement: { position: 'middle; rm -rf', size: 9 } }), { position: 'top-right', size: 'small' });
   const bd = path.join(tmp(), 'brand');
   const light = asset({ id: ID2, file: 'light-3f2a9c1e.png', kind: 'logo-light', mime: 'image/png', size: BOARD.length, sha256: sha(BOARD), url: `${base}/board` });
   const both = await fetchLogos({ logos: { dark: asset({ kind: 'logo-dark' }), light } }, bd);
@@ -101,6 +106,7 @@ test('render: logos {dark, light} → --logo-dark / --logo-light; the old data.l
   assert.deepEqual(await fetchLogos({}, bd), {});
   await assert.rejects(fetchLogos({ logos: {} }, bd), /dark or light/);
   await assert.rejects(fetchLogos({ logos: { both: asset() } }, bd), /dark\?, light\?/);
+  assert.deepEqual(await fetchLogos({ logos: { light, position: 'top-left', size: 'small' } }, bd), { light: path.join(bd, 'light-3f2a9c1e.png') });
 
   const dir = tmp();
   const fake = path.join(dir, 'fake'); fs.mkdirSync(fake);

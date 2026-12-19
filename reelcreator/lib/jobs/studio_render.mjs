@@ -16,13 +16,13 @@ import path from 'node:path';
 import { runProcess, wrapperEnv, isExecutable } from '../env.mjs';
 import { runClaude, JobError, addUsage } from '../claude.mjs';
 import { mask } from '../mask.mjs';
-import { cleanScript, cleanBrand, sanitizeTitle, finish } from './render.mjs';
+import { cleanScript, cleanBrand, sanitizeTitle, finish, logoPlacement } from './render.mjs';
 import { makeReelFiles } from '../encode.mjs';
 import { MAX_LEN_SEC, lenTimeoutMs, lenTimeoutSec } from './common.mjs';
-import { cleanKit, fetchKit, applyHostToReel, kitPrompt, BRAND_GUIDE, MAX_KIT_CLIPS_USED } from './kit.mjs';
+import { cleanKit, fetchKit, applyHostToReel, applyLogoToReel, kitPrompt, BRAND_GUIDE, MAX_KIT_CLIPS_USED } from './kit.mjs';
 import { cleanCustomStyle, ensureCustomStyle, CUSTOM_ID } from './custom_style.mjs';
 import { cleanVisuals, visualsPrompt, fromStudioScan } from './presence.mjs';
-import { loadRegistry, resolveModules, filterKit, writeModulesMd, applyReelSwitches, modulesPromptLine, legacyVisualKeys, runChecks, presenceCheck } from './modules.mjs';
+import { loadRegistry, resolveModules, isOn, filterKit, writeModulesMd, applyReelSwitches, modulesPromptLine, legacyVisualKeys, runChecks, presenceCheck } from './modules.mjs';
 
 const STYLE_ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const LANGS = { hinglish: 'hinglish', hi: 'hi', en: 'en' };
@@ -251,10 +251,16 @@ export async function run(ctx) {
 
   // the project kit: files into assets/kit/, the host look into reel.json, up to 3 clips as footage
   const footage = [];
+  let logoMark = null;
   if (kit) {
     ctx.progress('new', 'Getting the project kit', 4);
     await fetchKit(kit, proj, { signal: ctx.signal });
     if (applyHostToReel(proj, kit.host)) log('info', 'Kit: host look set in reel.json');
+    // the corner logo: the engine draws it at the module's position and size (modules mode, logo ON)
+    if (mods.mode === 'modules' && isOn(mods, 'logo')) {
+      logoMark = applyLogoToReel(proj, kit, logoPlacement(d));
+      if (logoMark) log('info', `Kit: corner logo ${logoMark.position}, ${logoMark.size}`);
+    }
     for (const f of kit.files.filter((x) => x.kind === 'clip').slice(0, MAX_KIT_CLIPS_USED)) {
       try {
         await studio(ctx, ws, ['footage', 'add', NAME, path.join(proj, f.rel), '--name', f.name, '--to', '15'], { timeoutMs: 5 * 60_000, label: `footage ${f.name}` });
@@ -280,7 +286,7 @@ export async function run(ctx) {
   // a 3D template: Claude also writes, previews and draft-renders the Blender shots, so it gets the longer limit
   const modular = mods.mode === 'modules';
   const visuals = modular ? null : cleanVisuals(d.visuals, legacyVisualKeys(reg));   // legacy: what the reel shows
-  const kitText = kitPrompt(kit, a.style, { footage, theme: a.theme, modules: modular }) + visualsPrompt(visuals, 'studio/guides/modules/', legacyVisualKeys(reg));
+  const kitText = kitPrompt(kit, a.style, { footage, theme: a.theme, modules: modular, logoMark }) + visualsPrompt(visuals, 'studio/guides/modules/', legacyVisualKeys(reg));
   const spec = { preset: 'studio', model: a.model, prompt: studioPrompt(a, { voiced, blender, styleRel, kit: kitText, modules: modular }), system: STUDIO_SYSTEM, timeoutSec: studioTimeoutSec(a.lenSec, { blender }) };
   const claudeOpts = {
     P, jobDir: ws, env: ctx.studioExtra, signal: ctx.signal, onSpawn: ctx.onSpawn, authCheck: ctx.authCheck, ai: ctx.ai,

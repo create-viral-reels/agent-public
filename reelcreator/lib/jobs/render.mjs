@@ -66,6 +66,10 @@ export function makeArgs(d, { scriptFile, projDir, workers, overridesFile, logoF
   // the owner's logo as a small corner mark (BUILD-CONTRACT §16): the engine picks the variant for the palette bg
   if (logoFiles && logoFiles.dark) args.push('--logo-dark', logoFiles.dark);
   if (logoFiles && logoFiles.light) args.push('--logo-light', logoFiles.light);
+  if (logoFiles && (logoFiles.dark || logoFiles.light)) {   // where and how big (module "logo"); an older engine ignores them
+    const lp = logoPlacement(d);
+    args.push('--logo-position', lp.position, '--logo-size', lp.size);
+  }
   if (brandFile && cleanBrand(d.brand)) args.push('--brand', brandFile);   // handle / CTA on the end card
   return args;
 }
@@ -199,8 +203,22 @@ async function runPreview(ctx) {
   ctx.removeWorkDir();
 }
 
+export const LOGO_POSITIONS = ['top-left', 'top-right', 'bottom-left', 'bottom-right', 'top-center'];
+export const LOGO_SIZES = ['small', 'medium', 'large'];
+
 /**
- * data.logos {dark?, light?} ({id, file, kind, mime, size, sha256, url} each; dark = made for dark grounds) — or the
+ * Where the corner logo sits and how big it is (module "logo" settings): data.logoPlacement {position, size}, else
+ * data.logos.position/size, else the logo entry of data.modules. Unknown values → the defaults top-right, small.
+ */
+export function logoPlacement(d) {
+  const mod = Array.isArray(d && d.modules) ? d.modules.find((m) => m && m.id === 'logo') : null;
+  const srcs = [d && d.logoPlacement, d && d.logos, mod && mod.settings].filter((x) => x && typeof x === 'object' && !Array.isArray(x));
+  const pick = (k, ok, def) => { for (const x of srcs) if (ok.includes(x[k])) return x[k]; return def; };
+  return { position: pick('position', LOGO_POSITIONS, 'top-right'), size: pick('size', LOGO_SIZES, 'small') };
+}
+
+/**
+ * data.logos {dark?, light?, position?, size?} ({id, file, kind, mime, size, sha256, url} each; dark = made for dark grounds) — or the
  * old data.logo (both slots): the owner's logos (only when they turned the mark on), fetched from the presigned URLs
  * only (lib/jobs/assets.mjs) into <job>/brand/ → make --logo-dark / --logo-light. Returns {dark?, light?} paths.
  */
@@ -208,7 +226,7 @@ export async function fetchLogos(d, brandDir, { signal } = {}) {
   let v = d.logos;
   if (v == null && d.logo != null) v = { dark: d.logo, light: d.logo };
   if (v == null) return {};
-  if (typeof v !== 'object' || Array.isArray(v) || Object.keys(v).some((k) => k !== 'dark' && k !== 'light')) throw new JobError('invalid_request', 'logos must be {dark?, light?}');
+  if (typeof v !== 'object' || Array.isArray(v) || Object.keys(v).some((k) => !['dark', 'light', 'position', 'size'].includes(k))) throw new JobError('invalid_request', 'logos must be {dark?, light?}');
   const out = {}, got = new Map();
   for (const slot of ['dark', 'light']) {
     if (v[slot] == null) continue;
