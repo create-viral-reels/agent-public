@@ -14,7 +14,9 @@
 //              presigned URLs only (lib/jobs/assets.mjs: ≤ 5 MB each, size + sha256 checked) to
 //              proj/assets/brand/<file>, the exact paths Claude was told to use (<img src>, @font-face url()).
 //              → a temp project (+ GSAP, fonts, the voice-over, motion item files) → `hyperframes check --json`
-//              (errors → step check_failed {log}; the server fails the job bad_output so Enhance can repair)
+//              errors → a cheap fix for text_occluded (raise the text) and up to 2 AI repairs of index.html with the
+//              check log (lib/jobs/hf_repair.mjs, the job's AI provider) → still errors: step check_failed {log,
+//              repairs}; the server fails the job bad_output so Enhance can repair or fall back
 //              → `hyperframes render` offline (progress from its @hf-progress lines) → video.mp4 + cover.jpg
 // motion_preview: the same render of a composition the server built around one motion item (4 s, 1080×1920)
 //              → preview.mp4 (kind video) + preview.jpg (kind cover); check findings only warn (data.checkStrict false).
@@ -32,6 +34,7 @@ import { fetchAssetList } from './assets.mjs';
 import * as L from '../log.mjs';
 import { keepJobCopy } from '../library.mjs';
 import { makeReelFiles } from '../encode.mjs';
+import { checkWithRepair, aiRepair, withRaise } from './hf_repair.mjs';
 
 const say = (ctx, kind, text) => { if (typeof ctx.log === 'function') ctx.log(kind, text); };
 
@@ -168,7 +171,7 @@ export function readCheck(stdout, strip = '') {
     for (const f of ((rep[sec] || {}).findings || [])) {
       const x = {
         section: sec, code: String(f.code || ''), message: String(f.message || '').slice(0, 400),
-        selector: f.selector ? String(f.selector).slice(0, 120) : '', time: Number.isFinite(f.time) ? f.time : null,
+        selector: f.selector ? String(f.selector).slice(0, 120) : '', over: f.containerSelector ? String(f.containerSelector).slice(0, 120) : '', time: Number.isFinite(f.time) ? f.time : null,
         file: f.sourceFile ? String(f.sourceFile).slice(0, 80) : '', fix: f.fix ? String(f.fix).slice(0, 300) : (f.hint ? String(f.hint).slice(0, 300) : ''),
       };
       if (f.severity === 'error') errors.push(x); else if (f.severity === 'warning') warnings.push(x);
@@ -176,7 +179,7 @@ export function readCheck(stdout, strip = '') {
   }
   const ok = errors.length === 0 && rep.ok !== false;
   if (!ok && !errors.length) errors.push({ section: 'check', code: 'not_ok', message: 'hyperframes check reported a failure without findings' });
-  const line = (x, sev) => `${sev} [${x.section}] ${x.code}: ${x.message}${x.selector ? ` (${x.selector})` : ''}${x.time != null ? ` at ${x.time}s` : ''}${x.file ? ` in ${x.file}` : ''}${x.fix ? ` Fix: ${x.fix}` : ''}`;
+  const line = (x, sev) => `${sev} [${x.section}] ${x.code}: ${x.message}${x.selector ? ` (${x.selector})` : ''}${x.over && x.code === 'text_occluded' ? ` covered by ${x.over}` : ''}${x.time != null ? ` at ${x.time}s` : ''}${x.file ? ` in ${x.file}` : ''}${x.fix ? ` Fix: ${x.fix}` : ''}`;
   const log = [...errors.map((x) => line(x, 'ERROR')), ...warnings.slice(0, 25).map((x) => line(x, 'warning'))].join('\n').slice(0, 12000);
   return { ok, errors, warnings, log };
 }
@@ -269,30 +272,53 @@ async function renderComposition(ctx, { videoName, coverName, coverKind = 'cover
     audioDur = (await probeMedia(P, path.join(proj, 'assets', audioName), ctx.signal)).durationSec;
   }
   const idx = path.join(proj, 'index.html');
-  const presenceCheck = hfPresence(d.kit, fs.readFileSync(idx, 'utf8'));   // report only (data.kit.presence)
-  if (presenceCheck) say(ctx, presenceCheck.ok ? 'info' : 'warn', presenceSummary(presenceCheck));
-  fs.writeFileSync(idx, prepareIndex(fs.readFileSync(idx, 'utf8'), { fontCss: fontFaceCss(fonts), audioName, audioDur }), { mode: 0o600 });
+  const fontCss = fontFaceCss(fonts);
+  const raw = fs.readFileSync(idx, 'utf8');
   say(ctx, 'info', `HyperFrames ${label}: ${files.length} file${files.length === 1 ? '' : 's'}, ${W}×${H} @ ${fps} fps`
     + `${audioName ? `, voice-over ${audioDur ?? '?'} s` : ''}${fonts.length ? `, fonts ${[...new Set(fonts.map((f) => f.family))].join('/')}` : ''}`);
 
-  // offline guard (the sandbox refuses the network anyway; this gives Claude a readable reason)
-  const ext = [];
-  for (const [n] of files) if (/\.(html|css|js|mjs|svg)$/.test(n)) for (const u of externalRefs(fs.readFileSync(path.join(proj, n), 'utf8'))) ext.push(`${n}: ${u}`);
-  if (ext.length) {
-    const log = ext.slice(0, 20).map((x) => `ERROR [offline] external_reference: ${x} (renders run with no network; use files under assets/ or inline them)`).join('\n');
-    return checkFailed(ctx, { ok: false, errors: ext.map((x) => ({ code: 'external_reference', message: x })), warnings: [], log });
+  // offline guard (the sandbox refuses the network anyway; this gives Claude a readable reason); index.html each round
+  const extOther = [];
+  for (const [n] of files) if (n !== 'index.html' && /\.(html|css|js|mjs|svg)$/.test(n)) for (const u of externalRefs(fs.readFileSync(path.join(proj, n), 'utf8'))) extOther.push(`${n}: ${u}`);
+  const offlineLog = (ext) => ext.slice(0, 20).map((x) => `ERROR [offline] external_reference: ${x} (renders run with no network; use files under assets/ or inline them)`).join('\n');
+  if (extOther.length) {   // other files than index.html: no AI repair can change them
+    return checkFailed(ctx, { ok: false, errors: extOther.map((x) => ({ code: 'external_reference', message: x })), warnings: [], log: offlineLog(extOther) });
   }
+  let lastProc = null;
+  // one check of index.html (+ the raise script of the cheap text_occluded fix): writes the page that renders
+  const check = async (html, raise) => {
+    const page = withRaise(prepareIndex(html, { fontCss, audioName, audioDur }), raise);
+    fs.writeFileSync(idx, page, { mode: 0o600 });
+    const ext = externalRefs(page).map((u) => `index.html: ${u}`);
+    if (ext.length) return { ok: false, errors: ext.map((x) => ({ code: 'external_reference', message: x })), warnings: [], log: offlineLog(ext) };
+    ctx.progress('checking', 'Checking the composition (HyperFrames)', 8);
+    const c = await runProcess(P.cvrHf, ['--offline', 'check', proj, '--json', '--no-cache', '--budget', '240s', '--samples', '9'], {
+      cwd: dir, env: hfEnv(), timeoutMs: ctx.t.hfCheckTimeoutMs, signal: ctx.signal, onSpawn: ctx.onSpawn, maxOut: 16 * 1024 * 1024,
+    });
+    if (c.aborted) throw new JobError('canceled', 'Canceled.');
+    if (c.timedOut) throw new JobError('timeout', 'hyperframes check timed out.');
+    lastProc = c;
+    return readCheck(c.stdout, proj);
+  };
 
-  // check
-  ctx.progress('checking', 'Checking the composition (HyperFrames)', 8);
-  const c = await runProcess(P.cvrHf, ['--offline', 'check', proj, '--json', '--no-cache', '--budget', '240s', '--samples', '9'], {
-    cwd: dir, env: hfEnv(), timeoutMs: ctx.t.hfCheckTimeoutMs, signal: ctx.signal, onSpawn: ctx.onSpawn, maxOut: 16 * 1024 * 1024,
-  });
-  if (c.aborted) throw new JobError('canceled', 'Canceled.');
-  if (c.timedOut) throw new JobError('timeout', 'hyperframes check timed out.');
-  const chk = readCheck(c.stdout, proj);
-  if (!chk.ok && d.checkStrict !== false) return checkFailed(ctx, chk, c);
-  if (!chk.ok) for (const e of chk.errors.slice(0, 8)) say(ctx, 'warn', `check (not blocking): [${e.section}] ${e.code}: ${e.message}`);
+  // check; on errors the cheap fix and up to 2 AI repairs (lib/jobs/hf_repair.mjs), then fail with the log
+  let chk, finalHtml = raw;
+  if (d.checkStrict !== false) {
+    const res = await checkWithRepair({ html: raw, check, log: (k, t) => say(ctx, k, t),
+      repair: (html, log, round) => aiRepair(ctx, html, log, { duration: audioDur || d.lenSec, round }) });
+    if (!res.ok) return checkFailed(ctx, res.chk, lastProc, res);
+    chk = res.chk;
+    finalHtml = res.html;
+    if (res.repairs || res.raised) {
+      say(ctx, 'info', `hyperframes check passed after ${[res.raised ? `raising ${res.raise.length} hidden text element${res.raise.length === 1 ? '' : 's'}` : '',
+        res.repairs ? `${res.repairs} AI repair${res.repairs === 1 ? '' : 's'}` : ''].filter(Boolean).join(' and ')}`);
+    }
+  } else {
+    chk = await check(raw, []);
+    if (!chk.ok) for (const e of chk.errors.slice(0, 8)) say(ctx, 'warn', `check (not blocking): [${e.section}] ${e.code}: ${e.message}`);
+  }
+  const presenceCheck = hfPresence(d.kit, finalHtml);   // report only (data.kit.presence)
+  if (presenceCheck) say(ctx, presenceCheck.ok ? 'info' : 'warn', presenceSummary(presenceCheck));
   say(ctx, 'info', `hyperframes check passed${chk.warnings.length ? ` with ${chk.warnings.length} warning${chk.warnings.length === 1 ? '' : 's'}` : ''}`);
   for (const w of chk.warnings.slice(0, 8)) say(ctx, 'warn', `check: [${w.section}] ${w.code}: ${w.message}`);
 
@@ -345,13 +371,15 @@ async function renderComposition(ctx, { videoName, coverName, coverKind = 'cover
 }
 
 /** Report the check's findings to the server (it fails the job bad_output and keeps the log for the repair pass). */
-async function checkFailed(ctx, chk, proc) {
+async function checkFailed(ctx, chk, proc, res = null) {
   chk.log = mask(chk.log).split(ctx.dir).join('<job>');
   say(ctx, 'error', `hyperframes check: ${chk.errors.length} error${chk.errors.length === 1 ? '' : 's'}`);
   for (const line of chk.log.split('\n').slice(0, 20)) say(ctx, 'error', line);
   if (proc && proc.code && !chk.errors.length) L.warn('hf check failed', { jobId: ctx.id, code: proc.code });
-  await stepUntil(ctx, 'check_failed', { log: chk.log, errors: chk.errors.length, warnings: chk.warnings.length });
-  throw new JobError('bad_output', 'The HyperFrames composition did not pass hyperframes check.', { retryable: false });
+  const n = res ? res.repairs : 0;
+  await stepUntil(ctx, 'check_failed', { log: chk.log, errors: chk.errors.length, warnings: chk.warnings.length,
+    repairs: n, raised: res ? res.raised : 0, ...(ctx.claudeUsage ? { usage: ctx.claudeUsage } : {}) });
+  throw new JobError('bad_output', `The HyperFrames composition did not pass hyperframes check${n ? ` after ${n} AI repair${n === 1 ? '' : 's'}` : ''}.`, { retryable: false });
 }
 
 /** Upload phase (also resumes a job left in `uploading`). */
