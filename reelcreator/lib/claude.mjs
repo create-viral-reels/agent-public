@@ -5,6 +5,7 @@ import path from 'node:path';
 import { runProcess, wrapperEnv, isExecutable } from './env.mjs';
 import { mask } from './mask.mjs';
 import { ClaudeLog } from './claudelog.mjs';
+import { aiChoice, runMinimax } from './minimax.mjs';
 
 export const MODELS = ['opus', 'sonnet', 'haiku'];
 export const PRESETS = ['ask', 'inspire', 'research', 'repair', 'studio', 'template'];
@@ -241,6 +242,8 @@ export function addUsage(a, b) {
   const c = (+a.costUsd || 0) + (+b.costUsd || 0);
   out.costUsd = c > 0 ? Math.round(c * 1e8) / 1e8 : null;
   out.model = b.model || a.model || '';
+  const provider = b.provider || a.provider;   // claude | minimax (only when a usage names it)
+  if (provider) out.provider = provider;
   return out;
 }
 
@@ -259,11 +262,14 @@ export function studioEnvFor(spec, ctx) {
 
 /**
  * Run one preset. ctx: {P, jobDir, signal, onSpawn(child), onProgress(stage,text,pct) for research, authCheck(),
- * onLog(kind, text) for the live log}. Returns {text, model, usage (parseUsage, or null), trace?}. Throws JobError
- * (with `.usage` when Claude ran and reported tokens before failing).
+ * onLog(kind, text) for the live log, ai: the job's {provider, model?}}. Returns {text, model, provider, usage
+ * (parseUsage, or null), trace?}. Throws JobError (with `.usage` when Claude ran and reported tokens before failing).
+ * The one AI provider switch: ai.provider "minimax" runs the same spec with the `mcode` CLI (lib/minimax.mjs).
  */
 export async function runClaude(rawSpec, ctx) {
   const spec = sanitizeSpec(rawSpec);
+  const choice = aiChoice(ctx.ai);
+  if (choice.provider === 'minimax') return runMinimax(spec, ctx, choice);
   const { P } = ctx;
   if (!isExecutable(P.cvrClaude)) throw new JobError('unavailable', 'The isolated Claude Code CLI is not installed on this Mac.');
   const args = buildArgs(spec, { jobDir: ctx.jobDir });
@@ -300,6 +306,7 @@ export async function runClaude(rawSpec, ctx) {
   if (!data || typeof data !== 'object' || Array.isArray(data)) data = {};
   const text = typeof data.result === 'string' ? data.result : '';
   const usage = parseUsage(data, spec.model);
+  if (usage) usage.provider = 'claude';
   const fail = (e) => { if (usage) e.usage = usage; return e; };   // tokens spent on a failed call still count
   if (r.code !== 0 || data.is_error || (!resultEv && !text)) {
     const msg = mask((text || r.stderr || r.stdout || 'claude -p failed').trim().slice(0, 300));
@@ -312,7 +319,7 @@ export async function runClaude(rawSpec, ctx) {
     throw fail(new JobError('internal', msg));
   }
   if (!text.trim()) throw fail(new JobError('internal', 'Claude returned an empty reply.'));
-  const out = { text, model: modelUsed(data, spec.model), usage };
+  const out = { text, model: modelUsed(data, spec.model), provider: 'claude', usage };
   if (trace) out.trace = trace.toJSON();
   return out;
 }

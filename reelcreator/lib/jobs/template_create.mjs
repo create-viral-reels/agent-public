@@ -250,7 +250,7 @@ export async function run(ctx) {
     let r;
     try {
       r = await runClaude(spec, {
-        P, jobDir: dir, env: extra, signal: ctx.signal, onSpawn: ctx.onSpawn, authCheck: ctx.authCheck,
+        P, jobDir: dir, env: extra, signal: ctx.signal, onSpawn: ctx.onSpawn, authCheck: ctx.authCheck, ai: ctx.ai,
         onLog: (kind, text) => log(kind === 'tool' ? 'tool' : 'claude', String(text).split(dir).join('<job>')),
       });
     } catch (e) {
@@ -258,7 +258,7 @@ export async function run(ctx) {
       throw e;
     }
     ctx.claudeUsage = addUsage(ctx.claudeUsage, r.usage);
-    reply = await stepOn(ctx, 'claude_result', { text: r.text, model: r.model, ...(ctx.claudeUsage ? { usage: ctx.claudeUsage } : {}) });
+    reply = await stepOn(ctx, 'claude_result', { text: r.text, model: r.model, provider: r.provider || 'claude', ...(ctx.claudeUsage ? { usage: ctx.claudeUsage } : {}) });
     if (reply.done) return;
     if (reply.claude) continue;   // the server wants another pass straight away
     if (!fs.existsSync(path.join(sdir, 'style.json'))) throw new JobError('bad_output', 'Claude did not write the new template folder.');

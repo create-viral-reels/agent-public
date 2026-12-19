@@ -71,7 +71,7 @@ test('claude_ask: preset ask, reply through step claude_result', async (t) => {
   const j = await jobDone(S, id);
   assert.equal(j.status, 'succeeded');
   assert.deepEqual(j.steps.map((s) => s.step), ['claude_result']);
-  assert.deepEqual(j.steps[0].data, { text: 'echo:Hello there', model: 'claude-sonnet-4-5' });
+  assert.deepEqual(j.steps[0].data, { text: 'echo:Hello there', model: 'claude-sonnet-4-5', provider: 'claude' });
   const run = E.calls().find((c) => c.kind === 'run');
   assert.deepEqual(run.args, ['--here', '-p', '--model', 'sonnet', '--no-session-persistence', '--strict-mcp-config', '--output-format', 'stream-json', '--verbose',
     '--tools', '', '--setting-sources', '', '--system-prompt', 'SYS', '--disallowedTools', 'WebSearch', 'WebFetch']);

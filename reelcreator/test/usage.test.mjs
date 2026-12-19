@@ -101,8 +101,8 @@ test('claude_result carries the attempt\'s usage so far; a repair round is added
   const id = S.lease(agentId, { type: 'claude_ask', data: { claude: { preset: 'ask', model: 'sonnet', prompt: 'hi' } } });
   const j = await jobDone(S, id);
   assert.equal(j.status, 'succeeded');
-  assert.deepEqual(j.steps[0].data.usage, { input: 100, output: 50, cacheWrite: 1000, cacheRead: 2000, total: 3150, costUsd: 0.01, model: 'sonnet' });
-  assert.deepEqual(j.steps[1].data.usage, { input: 110, output: 55, cacheWrite: 1000, cacheRead: 5000, total: 6165, costUsd: 0.012, model: 'sonnet' });
+  assert.deepEqual(j.steps[0].data.usage, { input: 100, output: 50, cacheWrite: 1000, cacheRead: 2000, total: 3150, costUsd: 0.01, model: 'sonnet', provider: 'claude' });
+  assert.deepEqual(j.steps[1].data.usage, { input: 110, output: 55, cacheWrite: 1000, cacheRead: 5000, total: 6165, costUsd: 0.012, model: 'sonnet', provider: 'claude' });
 });
 
 test('a failed Claude call still reports its tokens in /fail', async (t) => {

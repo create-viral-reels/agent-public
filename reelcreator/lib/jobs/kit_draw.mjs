@@ -62,13 +62,13 @@ async function svgFromServer(ctx, d) {
     if (round > 0) ctx.log?.('info', 'The server asked Claude for another drawing');
     let r;
     try {
-      r = await runClaude(run, { P: ctx.P, jobDir: ctx.dir, signal: ctx.signal, onSpawn: ctx.onSpawn, authCheck: ctx.authCheck, onLog: ctx.log });
+      r = await runClaude(run, { P: ctx.P, jobDir: ctx.dir, signal: ctx.signal, onSpawn: ctx.onSpawn, authCheck: ctx.authCheck, onLog: ctx.log, ai: ctx.ai });
     } catch (e) {
       if (e && e.usage) { ctx.claudeUsage = addUsage(ctx.claudeUsage, e.usage); e.usage = ctx.claudeUsage; }
       throw e;
     }
     ctx.claudeUsage = addUsage(ctx.claudeUsage, r.usage);
-    const reply = await waitReply(ctx, 'claude_result', { text: r.text, model: r.model, ...(ctx.claudeUsage ? { usage: ctx.claudeUsage } : {}) });
+    const reply = await waitReply(ctx, 'claude_result', { text: r.text, model: r.model, provider: r.provider || 'claude', ...(ctx.claudeUsage ? { usage: ctx.claudeUsage } : {}) });
     if (replySvg(reply) != null) return checkSvg(replySvg(reply));
     if (!reply.claude) break;
     spec = reply.claude;

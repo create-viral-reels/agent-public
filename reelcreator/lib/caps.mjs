@@ -7,6 +7,7 @@ import { execFileSync } from 'node:child_process';
 import { AGENT_VERSION, SLOTS } from './config.mjs';
 import { runProcess, wrapperEnv, isExecutable } from './env.mjs';
 import { claudeVersion } from './claude.mjs';
+import { aiProviders } from './minimax.mjs';
 import { blenderStatus, STUDIO_3D_ENABLED } from './jobs/studio_render.mjs';
 
 function sysctl(name) {
@@ -87,6 +88,7 @@ export async function collectCaps(P) {
     node: process.versions.node,
     ffmpeg,
     claudeVersion: await claudeVersion(P),
+    ai_providers: await aiProviders(),   // claude, plus minimax when `mcode --version` works on this Mac
     engine: { installed: eng.installed, version: eng.version },
     hyperframes: hyperframesInfo(P),
     carousel: carouselInfo(P),

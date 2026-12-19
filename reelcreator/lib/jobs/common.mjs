@@ -36,7 +36,7 @@ export async function claudeLoop(ctx, spec, { preset, onRetry, onProgress, noWeb
       if (noWeb && run.preset === 'research') run.preset = 'repair';
       r = await runClaude(run, {
         P: ctx.P, jobDir: ctx.dir, signal: ctx.signal, onSpawn: ctx.onSpawn,
-        onProgress, authCheck: ctx.authCheck, onLog: log,
+        onProgress, authCheck: ctx.authCheck, onLog: log, ai: ctx.ai,
       });
     } catch (e) {
       if (e && e.usage) { ctx.claudeUsage = addUsage(ctx.claudeUsage, e.usage); e.usage = ctx.claudeUsage; }
@@ -45,7 +45,7 @@ export async function claudeLoop(ctx, spec, { preset, onRetry, onProgress, noWeb
     // usage = every Claude call of this attempt so far (repair / nudge rounds included); the server keeps the
     // latest value per attempt, so a re-sent step never counts twice
     ctx.claudeUsage = addUsage(ctx.claudeUsage, r.usage);
-    const data = { text: r.text, model: r.model };
+    const data = { text: r.text, model: r.model, provider: r.provider || 'claude' };
     if (ctx.claudeUsage) data.usage = ctx.claudeUsage;
     if (r.trace) data.trace = r.trace;
     const next = await stepUntil(ctx, 'claude_result', data);

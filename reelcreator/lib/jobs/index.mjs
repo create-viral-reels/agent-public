@@ -89,7 +89,9 @@ export class Runner {
     }
     const { id, type } = job;
     if (this.active.has(id)) { L.info('duplicate lease ignored', { jobId: id }); return; }
-    const data = job.data && typeof job.data === 'object' ? job.data : {};
+    let data = job.data && typeof job.data === 'object' ? job.data : {};
+    // the AI provider ({provider: claude | minimax, model?}): top level or in data; kept in data so a resume sees it
+    if (job.ai != null && data.ai == null) data = { ...data, ai: job.ai };
     const secrets = job.secrets && typeof job.secrets === 'object' ? { elevenKey: typeof job.secrets.elevenKey === 'string' ? job.secrets.elevenKey : undefined } : {};
     const slot = JOB_SLOT[type];
     const dir = this.workDir(id);
@@ -165,8 +167,9 @@ export class Runner {
       p.then((v) => { sig.removeEventListener('abort', onAbort); resolve(v); },
         (e) => { sig.removeEventListener('abort', onAbort); reject(e); });
     });
-    return {
+    const ctx = {
       id: entry.id, type: entry.type, data: entry.data, secrets: entry.secrets, dir: entry.dir, P: this.P, t: this.t,
+      ai: entry.data && entry.data.ai,   // lib/claude.mjs runClaude: the provider switch (missing = Claude)
       signal: sig,
       sleep: (ms) => raceAbort(new Promise((r) => setTimeout(r, ms))),
       onSpawn: (child) => {
@@ -180,6 +183,11 @@ export class Runner {
       setStatus: (status) => self.db.updateJob(entry.id, { status }),
       step: (step, data) => { self.flushLog(entry); return raceAbort(self.outbox.send('step', `/jobs/${entry.id}/step`, { step, data }, entry.id)); },
       complete: async (result) => {
+        // the AI that ran this job (provider + model), from the usage of its Claude / MiniMax calls
+        const u = ctx.claudeUsage;
+        if (result && typeof result === 'object' && !Array.isArray(result) && result.ai == null && u && u.provider) {
+          result = { ...result, ai: { provider: u.provider, model: u.model || null } };
+        }
         self.flushProgress(entry);
         self.flushLog(entry);
         self.db.updateJob(entry.id, { status: 'reporting' });
@@ -200,6 +208,7 @@ export class Runner {
       authCheck: () => self.refreshClaude ? self.refreshClaude() : null,
       claudeChanged: (st) => self.onClaudeStatus && self.onClaudeStatus(st),
     };
+    return ctx;
   }
 
   async execute(entry, fn) {

@@ -273,7 +273,7 @@ export async function run(ctx) {
   const kitText = kitPrompt(kit, a.style, { footage, theme: a.theme }) + visualsPrompt(visuals, BRAND_GUIDE);
   const spec = { preset: 'studio', model: a.model, prompt: studioPrompt(a, { voiced, blender, styleRel, kit: kitText }), system: STUDIO_SYSTEM, timeoutSec: studioTimeoutSec(a.lenSec, { blender }) };
   const claudeOpts = {
-    P, jobDir: ws, env: ctx.studioExtra, signal: ctx.signal, onSpawn: ctx.onSpawn, authCheck: ctx.authCheck,
+    P, jobDir: ws, env: ctx.studioExtra, signal: ctx.signal, onSpawn: ctx.onSpawn, authCheck: ctx.authCheck, ai: ctx.ai,
     onLog: (kind, text) => log(kind === 'tool' ? 'tool' : 'claude', String(text).split(ws).join('<ws>')),
   };
   const r = await runClaude(spec, claudeOpts);
