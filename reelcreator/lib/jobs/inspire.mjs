@@ -8,6 +8,7 @@ import { pipeline } from 'node:stream/promises';
 import { runProcess, wrapperEnv, isExecutable } from '../env.mjs';
 import { JobError } from '../claude.mjs';
 import { claudeLoop, stepUntil, DONE } from './common.mjs';
+import { specWithModules } from './modules.mjs';
 import * as L from '../log.mjs';
 
 export const MAX_DURATION = 180;
@@ -308,7 +309,7 @@ export async function run(ctx) {
   if (bursts.length) prepared.bursts = bursts;
   const spec = await stepUntil(ctx, 'prepared', prepared);
   if (spec === DONE) return;
-  await claudeLoop(ctx, spec, {
+  await claudeLoop(ctx, specWithModules(ctx, spec), {   // modules mode: MODULES.md text in the prompt
     preset: 'inspire',
     onRetry: () => ctx.progress('tidying', 'Claude is tidying up the answer', 80),
   });

@@ -1,20 +1,23 @@
-// Character presence check (brand kit guide studio/guides/brand-kit.md, section "Character presence").
-// data.kit.presence = {level: none|light|balanced|heavy, maxGapSec: 0|5|8|12, roles: {characterKey: main|supporting|cameo}}
-// ("none": the server sends no characters and the agent does no character check.)
-// (saas presence.py). After the composition the agent finds the scenes (and time ranges) where each character's pose
-// files show, and compares them with the level:
+// Character presence check: the check of the characters module (guide studio/guides/modules/characters.md;
+// lib/jobs/modules.mjs CHECKS.presence runs it, only when the characters module is on).
+// presence = {level: none|light|balanced|heavy, maxGapSec: 0|5|8|12, roles: {characterKey: main|supporting|cameo}}
+// (from the module settings, or the legacy data.kit.presence; "none": no characters, no check; saas presence.py).
+// After the composition the agent finds the scenes (and time ranges) where each character's pose files show, and
+// compares them with the level:
 //   - a time range longer than maxGapSec without any story character fails (0 = no limit);
 //   - a "main" character shows in at least 40% (balanced) or 70% (heavy) of the scenes;
-//   - a cameo (and each other character) shows at least once;
-//   - light: a character shows in the opening or the closing scene.
-// One Claude call may fix a failure (fixPrompt). The check never fails the job: the result goes to result.presenceCheck.
+//   - balanced / heavy: each character shows at least once;
+//   - light: only the main character is necessary, in the opening or the closing scene.
+// One AI call may fix a failure (fixPrompt). The check never fails the job (result.checks.characters).
+import { FALLBACK } from './modules.mjs';
+
 export const LEVELS = ['none', 'light', 'balanced', 'heavy'];
 export const ROLES = ['auto', 'main', 'supporting', 'cameo'];
 export const LEVEL_GAP = { none: 0, light: 0, balanced: 12, heavy: 8 };
 export const MAIN_SHARE = { none: 0, light: 0, balanced: 0.4, heavy: 0.7 };
 const LEVEL_TEXT = {
   none: 'no story characters: do not show any',
-  light: 'a little: the characters show in a few key scenes (the opening or the end), the rest is text and props',
+  light: 'light: the characters show only in the opening and the closing scenes',
   balanced: 'balanced: a story character in about every second scene',
   heavy: 'more characters: a story character in almost every scene, they carry the story',
 };
@@ -45,8 +48,9 @@ export function presencePrompt(p, chars = []) {
   return L;
 }
 
-// ── What the reel shows (data.visuals, saas presence.py) ─────────────────────────────────────────────────────────
-export const VISUAL_KEYS = ['props', 'backgrounds', 'textOnly', 'clips', 'charts', 'chat', 'map', 'effects'];
+// ── What the reel shows (legacy data.visuals, saas presence.py) ──────────────────────────────────────────────────
+// The keys come from the module registry (modules.json legacyVisualKey; FALLBACK of modules.mjs when it is missing).
+const visualKeys = (keys) => (Array.isArray(keys) && keys.length ? keys : FALLBACK.map((m) => m.legacyVisualKey).filter(Boolean));
 const VISUAL_TEXT = {
   characters: 'story characters (the kit characters)',
   props: 'props and objects (kit props, simple drawn objects)',
@@ -60,22 +64,22 @@ const VISUAL_TEXT = {
 };
 
 /** data.visuals → {characters: level, props, ..., effects} (only valid values), or null. */
-export function cleanVisuals(v) {
+export function cleanVisuals(v, keys) {
   if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
   const out = {};
   if (LEVELS.includes(v.characters)) out.characters = v.characters;
-  for (const k of VISUAL_KEYS) if (typeof v[k] === 'boolean') out[k] = v[k];
+  for (const k of visualKeys(keys)) if (typeof v[k] === 'boolean') out[k] = v[k];
   return Object.keys(out).length ? out : null;
 }
 
 /** The "What to show" section of the studio prompt ('' without visuals). */
-export function visualsPrompt(v, guide = 'studio/guides/brand-kit.md') {
+export function visualsPrompt(v, guide = 'studio/guides/modules/', keys) {
   if (!v) return '';
   const on = [], off = [];
   if (v.characters) (v.characters === 'none' ? off : on).push(VISUAL_TEXT.characters);
-  for (const k of VISUAL_KEYS) if (k in v) (v[k] ? on : off).push(VISUAL_TEXT[k]);
+  for (const k of visualKeys(keys)) if (k in v && VISUAL_TEXT[k]) (v[k] ? on : off).push(VISUAL_TEXT[k]);
   if (!on.length && !off.length) return '';
-  return ['', `## What to show (the creator ticked these for this reel; read the section "What to show" in ${guide})`,
+  return ['', `## What to show (the creator ticked these for this reel; the module guides in ${guide} say how to make each one)`,
     ...(on.length ? [`- Use: ${on.join('; ')}.`, '  Mix the ticked types across the scenes: each scene leads with one of them.'] : []),
     ...(off.length ? [`- Do NOT use: ${off.join('; ')}.`] : [])].join('\n');
 }
@@ -147,10 +151,11 @@ export function fromHtml(html, chars, duration) {
 export function evaluate(found, presence, chars) {
   const p = presence, n = found.scenes.length;
   const problems = [], out = [];
+  const main = chars.find((c) => p.roles[c.key] === 'main') || chars[0];
   for (const c of chars) {
     const role = p.roles[c.key] || 'auto';
     const k = found.scenes.filter((s) => s.chars.has(c.name)).length;
-    let ok = k >= 1;
+    let ok = k >= 1 || (p.level === 'light' && c !== main);   // light: only the main character is necessary
     if (!ok) problems.push(`${c.name} shows in no scene (${role === 'cameo' ? 'a cameo shows once' : 'each character shows at least once'}).`);
     if (role === 'main' && MAIN_SHARE[p.level] && n) {
       const need = Math.ceil(MAIN_SHARE[p.level] * n);
@@ -170,10 +175,10 @@ export function evaluate(found, presence, chars) {
 }
 
 /** The one Claude request to fix a failed check (studio reels). */
-export function fixPrompt(check, presence, chars, { project = 'videos/reel', guide = 'studio/guides/brand-kit.md' } = {}) {
+export function fixPrompt(check, presence, chars, { project = 'videos/reel', guide = 'studio/guides/modules/characters.md' } = {}) {
   const roles = chars.map((c) => `- ${c.name} (${presence.roles[c.key] || 'auto'}): ${c.files.map((f) => `assets/kit/${f}`).join(', ')}`);
   return [
-    `The scenes in ${project}/scenes/ do not follow the character presence of this reel. Read the section "Character presence" in ${guide}.`,
+    `The scenes in ${project}/scenes/ do not follow the Character presence of this reel (the characters module). Read ${guide} (the level table and the roles).`,
     `Presence: ${presence.level}${presence.maxGapSec ? `, at most ${presence.maxGapSec} s without a story character` : ', no gap limit'}.`,
     'Characters (role: files):', ...roles,
     'What is wrong now:', ...check.problems.map((x) => `- ${x}`),

@@ -35,6 +35,7 @@ import * as L from '../log.mjs';
 import { keepJobCopy } from '../library.mjs';
 import { makeReelFiles } from '../encode.mjs';
 import { checkWithRepair, aiRepair, withRaise } from './hf_repair.mjs';
+import { loadRegistry, resolveModules, runChecks, specWithModules } from './modules.mjs';
 
 const say = (ctx, kind, text) => { if (typeof ctx.log === 'function') ctx.log(kind, text); };
 
@@ -317,8 +318,10 @@ async function renderComposition(ctx, { videoName, coverName, coverKind = 'cover
     chk = await check(raw, []);
     if (!chk.ok) for (const e of chk.errors.slice(0, 8)) say(ctx, 'warn', `check (not blocking): [${e.section}] ${e.code}: ${e.message}`);
   }
-  const presenceCheck = hfPresence(d.kit, finalHtml);   // report only (data.kit.presence)
-  if (presenceCheck) say(ctx, presenceCheck.ok ? 'info' : 'warn', presenceSummary(presenceCheck));
+  // report only: legacy data.kit.presence, or the checks of the ON modules (data.modules)
+  const checks = Array.isArray(d.modules) ? await hfChecks(ctx, d, finalHtml) : null;
+  const presenceCheck = checks ? (checks.characters && checks.characters.level ? checks.characters : null) : hfPresence(d.kit, finalHtml);
+  if (presenceCheck && !checks) say(ctx, presenceCheck.ok ? 'info' : 'warn', presenceSummary(presenceCheck));
   say(ctx, 'info', `hyperframes check passed${chk.warnings.length ? ` with ${chk.warnings.length} warning${chk.warnings.length === 1 ? '' : 's'}` : ''}`);
   for (const w of chk.warnings.slice(0, 8)) say(ctx, 'warn', `check: [${w.section}] ${w.code}: ${w.message}`);
 
@@ -362,7 +365,7 @@ async function renderComposition(ctx, { videoName, coverName, coverKind = 'cover
   if (cv.code !== 0) say(ctx, 'warn', 'ffmpeg could not take the cover still');
   fs.rmSync(proj, { recursive: true, force: true });
   const meta = { mode: 'render', durationSec: info.durationSec, sizeBytes: fs.statSync(video).size, width: info.width, height: info.height,
-    hasAudio: info.hasAudio, warnings: chk.warnings.length, ...(presenceCheck ? { presenceCheck } : {}), ...(enc && enc.previewBytes ? { previewBytes: enc.previewBytes } : {}),
+    hasAudio: info.hasAudio, warnings: chk.warnings.length, ...(presenceCheck ? { presenceCheck } : {}), ...(checks && Object.keys(checks).length ? { checks } : {}), ...(enc && enc.previewBytes ? { previewBytes: enc.previewBytes } : {}),
     files: [[videoName, 'video', 'video/mp4'], ...(enc && enc.preview ? [[enc.preview, 'preview', 'video/mp4']] : []), [coverName, coverKind, 'image/jpeg']] };
   if (info.width !== W || info.height !== H) say(ctx, 'warn', `HyperFrames rendered ${info.width}×${info.height}, expected ${W}×${H}`);
   fs.writeFileSync(path.join(dir, 'result.json'), JSON.stringify(meta), { mode: 0o600 });
@@ -394,6 +397,20 @@ export function hfPresence(kit, html) {
     const found = fromHtml(html, chars);
     return found.scenes.length ? evaluate(found, p, chars) : null;
   } catch { return null; }
+}
+
+/** The module checks of a composition (modules mode): report only, no AI call. data.kit.characters [{key, name, files}]. */
+export async function hfChecks(ctx, d, html) {
+  try {
+    const kit = d.kit && typeof d.kit === 'object' ? d.kit : {};
+    const characters = (Array.isArray(kit.characters) ? kit.characters : []).slice(0, 12)
+      .filter((c) => c && typeof c.name === 'string' && Array.isArray(c.files))
+      .map((c) => ({ key: String(c.key || ''), name: c.name.slice(0, 60), poses: Object.fromEntries(c.files.filter((f) => typeof f === 'string' && f).slice(0, 12).map((f) => [f, f])) }));
+    const mods = resolveModules(d, loadRegistry(ctx.P.engineDir), { characters });
+    const env = { kit: { characters, presence: kit.presence }, log: (k, t) => say(ctx, k, t),
+      scan: (chars) => { const f = fromHtml(html, chars); if (!f.scenes.length) throw new Error('no scenes'); return f; } };
+    return await runChecks(env, mods);
+  } catch { return {}; }
 }
 
 export async function finish(ctx, meta) {
@@ -487,7 +504,7 @@ export async function run(ctx) {
   if (d.mode === 'compose') {   // the claude_ask runner, with the server's compose (or repair) spec
     ctx.progress('composing', d.repair ? 'Claude is fixing the composition' : 'Claude is composing the video', 10);
     if (!d.claude || typeof d.claude !== 'object') throw new JobError('invalid_request', 'compose needs a Claude spec');
-    await claudeLoop(ctx, d.claude, { preset: 'ask' });
+    await claudeLoop(ctx, specWithModules(ctx, d.claude), { preset: 'ask' });
     return undefined;
   }
   return renderComposition(ctx, { videoName: 'video.mp4', coverName: 'cover.jpg', label: 'render' });

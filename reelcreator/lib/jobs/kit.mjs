@@ -212,7 +212,7 @@ export function brandColours(theme) {
   return out.bg && out.ink && out.accent ? out : null;
 }
 
-/** {name, files:[pose file]} of each story character: the reel must show each one (checked after Claude). */
+/** {name, files:[pose file]} of each story character (the legacy check: each one shows; modules.mjs neededCharacters). */
 export function requiredCharacters(kit) {
   return ((kit && kit.characters) || []).map((c) => ({ name: c.name, files: Object.values(c.poses) }));
 }
@@ -227,13 +227,14 @@ export function missingCharacters(kit, sources) {
  * The brand kit section of the studio prompt ('' when there is no kit and no brand colours). `footage`: clip names
  * added as footage. `theme`: the lease theme (brand colours when it has a base).
  */
-export function kitPrompt(kit, style, { footage = [], theme = null } = {}) {
+export function kitPrompt(kit, style, { footage = [], theme = null, modules = false } = {}) {
   const colours = brandColours(theme);
   if (!kit && !colours) return '';
   const files = (kit && kit.files) || [];
   const chars = (kit && kit.characters) || [];
   const L = ['', "## The creator's brand kit (their own look and files: use them, they make the reel theirs)",
-    `Read ${BRAND_GUIDE} before you write the scenes. It says how to place the characters, props, backgrounds and the logo, and how to use the brand colours and fonts.`];
+    modules ? `Read ${BRAND_GUIDE} and MODULES.md before you write the scenes. The kit below has only the files of the modules that are on.`
+      : `Read ${BRAND_GUIDE} before you write the scenes. It says how to place the characters, props, backgrounds and the logo, and how to use the brand colours and fonts.`];
   if (kit && kit.host) {
     const how = NARRATOR_TEMPLATES[style];
     L.push(`- Host character look: HOST = ${JSON.stringify(kit.host)}.`);
@@ -241,15 +242,16 @@ export function kitPrompt(kit, style, { footage = [], theme = null } = {}) {
       : '  This template does not use the shared narrator: ignore the host look unless the template draws a narrator() character.');
   }
   if (chars.length) {
-    L.push('- Story characters (REQUIRED: show each character below at least once, with ui.img, in the scene where it acts; drawn for this project, transparent PNGs, the same character in every pose):');
+    L.push(modules ? '- Story characters (the characters module is on: show them at the level of MODULES.md, with ui.img, in the scenes where they act; drawn for this project, transparent PNGs, the same character in every pose):'
+      : '- Story characters (REQUIRED: show each character below at least once, with ui.img, in the scene where it acts; drawn for this project, transparent PNGs, the same character in every pose):');
     for (const c of chars) {
       const paths = Object.keys(c.poses).map((p) => `${(c.labels && c.labels[p]) || p}: assets/kit/${c.poses[p]}`).join(', ');
       L.push(`  Characters: ${c.name}${c.look ? ` (${c.look.replace(/"/g, "'")})` : ''} — images: ${paths}; show them with ui.img in the scenes where they act.`);
     }
     L.push('  Use the pose that fits the beat (each image is named by the action it shows). One character leads a scene. Never redraw these characters yourself, never stretch, recolour or crop them, and put no text on them.');
-    L.push('  After you, the agent checks that the scene code names a pose file of each character above.');
+    L.push(modules ? '  After you, the agent checks the characters against the level of MODULES.md.' : '  After you, the agent checks that the scene code names a pose file of each character above.');
   }
-  if (kit && kit.presence && (chars.length || kit.presence.level === 'none')) L.push(...presencePrompt(kit.presence, chars));
+  if (!modules && kit && kit.presence && (chars.length || kit.presence.level === 'none')) L.push(...presencePrompt(kit.presence, chars));
   const charFiles = new Set(chars.flatMap((c) => Object.values(c.poses)));
   const line = (f) => `  ${f.rel || `assets/kit/${f.file}`} (${f.kind})${f.note ? ` — "${f.note.replace(/"/g, "'")}"` : ''}`;
   const pics = files.filter((f) => f.kind !== 'clip' && f.kind !== 'font' && !charFiles.has(f.file));

@@ -19,9 +19,10 @@ import { mask } from '../mask.mjs';
 import { cleanScript, cleanBrand, sanitizeTitle, finish } from './render.mjs';
 import { makeReelFiles } from '../encode.mjs';
 import { MAX_LEN_SEC, lenTimeoutMs, lenTimeoutSec } from './common.mjs';
-import { cleanKit, fetchKit, applyHostToReel, kitPrompt, missingCharacters, BRAND_GUIDE, MAX_KIT_CLIPS_USED } from './kit.mjs';
+import { cleanKit, fetchKit, applyHostToReel, kitPrompt, BRAND_GUIDE, MAX_KIT_CLIPS_USED } from './kit.mjs';
 import { cleanCustomStyle, ensureCustomStyle, CUSTOM_ID } from './custom_style.mjs';
-import { cleanVisuals, visualsPrompt, fromStudioScan, evaluate, fixPrompt, summary as presenceSummary } from './presence.mjs';
+import { cleanVisuals, visualsPrompt, fromStudioScan } from './presence.mjs';
+import { loadRegistry, resolveModules, filterKit, writeModulesMd, applyReelSwitches, modulesPromptLine, legacyVisualKeys, runChecks, presenceCheck } from './modules.mjs';
 
 const STYLE_ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const LANGS = { hinglish: 'hinglish', hi: 'hi', en: 'en' };
@@ -122,7 +123,7 @@ export function studioArgs(d) {
 }
 
 /** What Claude is asked to do. Everything it needs is in the workspace; the user is not there to answer. */
-export function studioPrompt(a, { voiced, blender = false, styleRel = null, kit = '' }) {
+export function studioPrompt(a, { voiced, blender = false, styleRel = null, kit = '', modules = false }) {
   const S = styleRel || `studio/styles/${a.style}`;
   const P = `videos/${NAME}`;
   const B = `node studio/tools/studio.mjs blender`;
@@ -146,6 +147,7 @@ export function studioPrompt(a, { voiced, blender = false, styleRel = null, kit 
     `3. The template: ${S}/demo/scenes/index.js. Copy its structure, its kit calls and its look closely: this reel must look like the template.`,
     '4. studio/guides/engine.md and studio/guides/direction.md.',
     kit ? `5. ${BRAND_GUIDE} (this reel has a brand kit, listed below: follow that guide).` : '',
+    modules ? `${kit ? 6 : 5}. ${modulesPromptLine(`videos/${NAME}/MODULES.md`)}` : '',
     '',
     `The project is videos/${NAME}/. Its script is videos/${NAME}/script.txt (the user's words: keep their meaning, language and order).`,
     voiced
@@ -199,7 +201,10 @@ export async function run(ctx) {
   if (!fs.existsSync(path.join(studioDir(P), 'node_modules', 'playwright', 'package.json'))) {
     throw new JobError('unavailable', 'The CVR Studio engine has no render tools yet. Run the agent setup again.');
   }
-  const kit = cleanKit(d.kit);
+  const reg = loadRegistry(P.engineDir);
+  const kitAll = cleanKit(d.kit);
+  const mods = resolveModules(d, reg, kitAll);   // data.modules (ON modules), else the legacy fields
+  const kit = filterKit(kitAll, mods);           // modules mode: no file of an OFF module
   const custom = cleanCustomStyle(d.customStyle, a.style);
   const log = (kind, text) => { if (typeof ctx.log === 'function') ctx.log(kind, text); };
   // a custom template: its bundle is cached under <ROOT>/state/custom-styles and the engine finds it (STUDIO_EXTRA_STYLES)
@@ -239,6 +244,10 @@ export async function run(ctx) {
   const proj = path.join(ws, 'videos', NAME);
   fs.writeFileSync(path.join(proj, 'script.txt'), script, { mode: 0o600 });
   fs.rmSync(path.join(proj, 'scenes', '01-hook.js'), { force: true });   // the engine's starter scene: Claude writes index.js
+  if (writeModulesMd(mods, proj, { engineDir: P.engineDir, reg })) {
+    const sw = applyReelSwitches(proj, mods);
+    log('info', `Modules on: ${mods.on.map((m) => m.id).join(', ') || 'none'}${sw.length ? ` (off in reel.json: ${sw.join(', ')})` : ''}`);
+  }
 
   // the project kit: files into assets/kit/, the host look into reel.json, up to 3 clips as footage
   const footage = [];
@@ -269,9 +278,10 @@ export async function run(ctx) {
   // Claude writes the scenes from the template, and looks at them
   ctx.progress('compose', 'Claude is building the scenes from the template', 10);
   // a 3D template: Claude also writes, previews and draft-renders the Blender shots, so it gets the longer limit
-  const visuals = cleanVisuals(d.visuals);   // what the reel shows (Brand kit "What your reels show")
-  const kitText = kitPrompt(kit, a.style, { footage, theme: a.theme }) + visualsPrompt(visuals, BRAND_GUIDE);
-  const spec = { preset: 'studio', model: a.model, prompt: studioPrompt(a, { voiced, blender, styleRel, kit: kitText }), system: STUDIO_SYSTEM, timeoutSec: studioTimeoutSec(a.lenSec, { blender }) };
+  const modular = mods.mode === 'modules';
+  const visuals = modular ? null : cleanVisuals(d.visuals, legacyVisualKeys(reg));   // legacy: what the reel shows
+  const kitText = kitPrompt(kit, a.style, { footage, theme: a.theme, modules: modular }) + visualsPrompt(visuals, 'studio/guides/modules/', legacyVisualKeys(reg));
+  const spec = { preset: 'studio', model: a.model, prompt: studioPrompt(a, { voiced, blender, styleRel, kit: kitText, modules: modular }), system: STUDIO_SYSTEM, timeoutSec: studioTimeoutSec(a.lenSec, { blender }) };
   const claudeOpts = {
     P, jobDir: ws, env: ctx.studioExtra, signal: ctx.signal, onSpawn: ctx.onSpawn, authCheck: ctx.authCheck, ai: ctx.ai,
     onLog: (kind, text) => log(kind === 'tool' ? 'tool' : 'claude', String(text).split(ws).join('<ws>')),
@@ -283,25 +293,9 @@ export async function run(ctx) {
   if (!fs.existsSync(scenes) || (fs.existsSync(tpl) && fs.readFileSync(scenes, 'utf8') === fs.readFileSync(tpl, 'utf8'))) {
     throw new JobError('bad_output', 'Claude did not write the scenes of the reel.');
   }
-  // the story characters are required: a character that no scene names gets ONE more Claude call to add it
-  let missing = missingCharacters(kit, sceneSources(proj));
-  if (missing.length) {
-    log('warn', `Kit: the scenes do not show ${missing.map((c) => c.name).join(', ')}: asking Claude to add them`);
-    ctx.progress('compose', 'Claude is adding the story characters', 50);
-    try {   // never fatal: the reel without a character is still a reel
-      const fix = await runClaude({ ...spec, prompt: charactersFixPrompt(missing), timeoutSec: Math.min(spec.timeoutSec, 900) }, claudeOpts);
-      ctx.claudeUsage = addUsage(ctx.claudeUsage, fix.usage);
-    } catch (e) {
-      if (e.type === 'canceled') throw e;
-      if (e.usage) ctx.claudeUsage = addUsage(ctx.claudeUsage, e.usage);
-      log('warn', `Kit: adding the characters failed: ${e.message}`);
-    }
-    missing = missingCharacters(kit, sceneSources(proj));
-    if (missing.length) log('warn', `Kit: the reel still does not show ${missing.map((c) => c.name).join(', ')}`);
-  }
-  if (kit && (kit.characters || []).length) log('info', `Kit: ${kit.characters.length - missing.length} of ${kit.characters.length} story character(s) in the scenes`);
-  // how often the characters show (kit.presence): scan, ONE fix call on a failure, scan again. Never fatal.
-  const presenceCheck = await checkPresence(ctx, ws, proj, kit, { spec, claudeOpts, log });
+  // the checks of the ON modules (characters: the pose files in the scenes, then the level). Never fatal.
+  const checks = await runChecks(checkEnv(ctx, ws, proj, kit, { spec, claudeOpts, log }), mods);
+  const presenceCheck = checks.characters && checks.characters.level ? checks.characters : null;   // the legacy field
 
   // 3D: every shot again in HD (Claude rendered drafts), then the polish check (logged, never fatal)
   if (blender && !a.draft) {
@@ -337,7 +331,7 @@ export async function run(ctx) {
   fs.rmSync(path.join(dir, 'render.mp4'), { force: true });
   const meta = { durationSec: await probeDuration(P, path.join(dir, 'video.mp4')), sizeBytes: enc.videoBytes,
     ...(enc.previewBytes ? { previewBytes: enc.previewBytes } : {}), width: 1080, height: 1920,
-    ...(presenceCheck ? { presenceCheck } : {}) };
+    ...(presenceCheck ? { presenceCheck } : {}), ...(Object.keys(checks).length ? { checks } : {}) };
   fs.writeFileSync(path.join(dir, 'result.json'), JSON.stringify(meta), { mode: 0o600 });
   log('result', `Rendered ${meta.durationSec != null ? `${meta.durationSec} s, ` : ''}${(meta.sizeBytes / 1048576).toFixed(1)} MB (${st.name})`);
   fs.rmSync(ws, { recursive: true, force: true });
@@ -353,46 +347,52 @@ export function sceneSources(proj) {
 /** The pose files of each kit character: [{key, name, files}]. */
 const presenceChars = (kit) => ((kit && kit.characters) || []).map((c) => ({ key: c.key, name: c.name, files: [...new Set(Object.values(c.poses))] }));
 
-/** Scan the composed reel (studio presence) and evaluate it. */
-export async function scanPresence(ctx, ws, kit) {
-  const chars = presenceChars(kit);
+/** Scan the composed reel (studio presence) → the found scenes of the characters. */
+export async function scanScenes(ctx, ws, chars) {
   const r = await studio(ctx, ws, ['presence', `videos/${NAME}`, '--files', chars.flatMap((c) => c.files).join(',')], { timeoutMs: 5 * 60_000, label: 'presence' });
   const scan = JSON.parse(String(r.stdout || '').trim().split('\n').filter((l) => l.startsWith('{')).pop() || 'null');
   if (!scan || !Array.isArray(scan.samples)) throw new Error('no scan');
-  return evaluate(fromStudioScan(scan, chars), kit.presence, chars);
+  return fromStudioScan(scan, chars);
 }
 
-/** The character presence check of a studio reel: null when the level is none, there is no presence or no character. */
+/** What the module checks (modules.mjs CHECKS) may use in a studio reel: the scene code, the scan, ONE AI call per fix. */
+export function checkEnv(ctx, ws, proj, kit, { spec, claudeOpts, log }) {
+  return {
+    kit, log, project: `videos/${NAME}`, guide: 'studio/guides/modules/characters.md',
+    progress: (text, pct) => ctx.progress('compose', text, pct),
+    sources: () => sceneSources(proj),
+    scan: (chars) => scanScenes(ctx, ws, chars),
+    fixMissing: charactersFixPrompt,
+    fix: async (prompt) => {   // never fatal: the reel without a fix is still a reel
+      try {
+        const fix = await runClaude({ ...spec, prompt, timeoutSec: Math.min(spec.timeoutSec, 900) }, claudeOpts);
+        ctx.claudeUsage = addUsage(ctx.claudeUsage, fix.usage);
+        return true;
+      } catch (e) {
+        if (e.type === 'canceled') throw e;
+        if (e.usage) ctx.claudeUsage = addUsage(ctx.claudeUsage, e.usage);
+        log('warn', `Characters: the fix failed: ${e.message}`);
+        return false;
+      }
+    },
+  };
+}
+
+/** The legacy character presence check (kit.presence): null when the level is none, or no presence or no character. */
 export async function checkPresence(ctx, ws, proj, kit, { spec, claudeOpts, log }) {
   const p = kit && kit.presence;
   if (!p || p.level === 'none' || !(kit.characters || []).length) return null;
-  let check;
-  try { check = await scanPresence(ctx, ws, kit); }
+  const env = { ...checkEnv(ctx, ws, proj, kit, { spec, claudeOpts, log }), sources: null };
+  try { return await presenceCheck(env, { id: 'characters', settings: { level: p.level, maxGapSec: p.maxGapSec } }); }
   catch (e) { if (e.type === 'canceled') throw e; log('warn', `Characters: the presence check could not run (${e.message})`); return null; }
-  log(check.ok ? 'info' : 'warn', presenceSummary(check));
-  if (check.ok) return check;
-  ctx.progress('compose', 'Claude is fixing how often the characters show', 52);
-  try {
-    const fix = await runClaude({ ...spec, prompt: fixPrompt(check, p, presenceChars(kit), { project: `videos/${NAME}`, guide: BRAND_GUIDE }), timeoutSec: Math.min(spec.timeoutSec, 900) }, claudeOpts);
-    ctx.claudeUsage = addUsage(ctx.claudeUsage, fix.usage);
-  } catch (e) {
-    if (e.type === 'canceled') throw e;
-    if (e.usage) ctx.claudeUsage = addUsage(ctx.claudeUsage, e.usage);
-    log('warn', `Characters: the fix failed: ${e.message}`);
-    return check;
-  }
-  try { check = { ...(await scanPresence(ctx, ws, kit)), fixed: true }; }
-  catch (e) { if (e.type === 'canceled') throw e; return { ...check, fixed: true }; }
-  log(check.ok ? 'info' : 'warn', `${presenceSummary(check)} (after one fix)`);
-  return check;
 }
 
 /** The one follow-up request when the scenes leave out story characters (missingCharacters in kit.mjs). */
 export function charactersFixPrompt(missing) {
   return [
-    `The scenes in videos/${NAME}/scenes/ do not show these story characters of the brand kit. Each one is REQUIRED:`,
+    `The scenes in videos/${NAME}/scenes/ do not show these story characters of the brand kit (the characters module is on). Add each one:`,
     ...missing.map((c) => `- ${c.name}: ${c.files.map((f) => `assets/kit/${f}`).join(', ')}`),
-    `Read ${BRAND_GUIDE}. Add each character with ui.img('<path>', {w, h, fit: 'contain'}) in the scene where it acts, in the pose that fits the beat. Keep everything else as it is.`,
+    `Read ${BRAND_GUIDE} and studio/guides/modules/characters.md. Add each character with ui.img('<path>', {w, h, fit: 'contain'}) in the scene where it acts, in the pose that fits the beat. Keep everything else as it is.`,
     `Then run: node studio/tools/studio.mjs stills videos/${NAME} <the times of the changed scenes>   and LOOK at videos/${NAME}/stills/sheet.jpg. Fix overlaps.`,
     `Run: node studio/tools/studio.mjs check videos/${NAME}   and fix its errors.`,
     'Bash allows only these studio commands, one per call. Do not render, mix or export.',
