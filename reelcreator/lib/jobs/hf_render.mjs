@@ -37,12 +37,16 @@ import { keepJobCopy } from '../library.mjs';
 import { makeReelFiles } from '../encode.mjs';
 import { checkWithRepair, aiRepair, withRaise } from './hf_repair.mjs';
 import { loadRegistry, resolveModules, runChecks, specWithModules } from './modules.mjs';
+import { cleanEdit } from './reel_edit.mjs';
+import { runHfEdit } from './hf_edit.mjs';
 
 const say = (ctx, kind, text) => { if (typeof ctx.log === 'function') ctx.log(kind, text); };
 
 export const MAX_FILES = 80;
 export const MAX_TOTAL = 6 * 1024 * 1024;         // all composition + motion item files, decoded
 const MAX_AUDIO = 60 * 1024 * 1024;
+const MAX_SOURCE_VIDEO = 1024 * 1024 * 1024;   // an edit's voice-over taken from the reel video (audio.extract)
+const MAX_EDIT_TOTAL = 72 * 1024 * 1024;       // an edit: the composition + up to 6 pictures of 10 MB
 const NAME_RE = /^[A-Za-z0-9_][A-Za-z0-9._@-]{0,80}(\/[A-Za-z0-9_][A-Za-z0-9._@-]{0,80}){0,5}$/;
 const TEXT_EXT = new Set(['html', 'htm', 'css', 'js', 'mjs', 'json', 'svg', 'txt', 'md', 'glsl', 'frag', 'vert', 'csv', 'yaml', 'yml']);
 const BIN_EXT = new Set(['woff2', 'woff', 'ttf', 'otf', 'png', 'jpg', 'jpeg', 'webp', 'gif', 'mp3', 'm4a', 'wav', 'mp4', 'webm', 'lottie']);
@@ -231,7 +235,7 @@ async function renderComposition(ctx, { videoName, coverName, coverKind = 'cover
     files.push(...decodeFiles(it.files || {}, `motion/${it.id}/`));
   }
   if (files.length > MAX_FILES) throw new JobError('invalid_request', `the composition has more than ${MAX_FILES} files`);
-  if (files.reduce((n, [, b]) => n + b.length, 0) > MAX_TOTAL) throw new JobError('too_large', 'the composition is larger than 6 MB');
+  if (files.reduce((n, [, b]) => n + b.length, 0) > (d.edit ? MAX_EDIT_TOTAL : MAX_TOTAL)) throw new JobError('too_large', `the composition is larger than ${d.edit ? 72 : 6} MB`);
   if (!files.some(([n]) => n === 'index.html')) throw new JobError('invalid_request', 'the composition has no index.html');
 
   const proj = path.join(dir, 'proj');
@@ -270,7 +274,16 @@ async function renderComposition(ctx, { videoName, coverName, coverKind = 'cover
   if (d.audio && typeof d.audio === 'object' && d.audio.url) {
     audioName = /^[A-Za-z0-9_-]{1,40}\.(m4a|mp3|wav|aac)$/.test(String(d.audio.name || '')) ? d.audio.name : 'voiceover.m4a';
     ctx.progress('preparing', 'Fetching the voice-over', 3);
-    await download(d.audio.url, path.join(proj, 'assets', audioName), { signal: ctx.signal, max: MAX_AUDIO });
+    if (d.audio.extract === true) {   // an edit whose voice file expired: the sound track of the reel video
+      const src = path.join(dir, 'source-video.mp4');
+      await download(d.audio.url, src, { signal: ctx.signal, max: MAX_SOURCE_VIDEO });
+      const x = await runProcess(P.ffmpeg, ['-nostdin', '-hide_banner', '-y', '-v', 'error', '-i', src, '-vn', '-c:a', 'copy', path.join(proj, 'assets', audioName)],
+        { env: wrapperEnv(), timeoutMs: 120_000, signal: ctx.signal, onSpawn: ctx.onSpawn, cwd: dir });
+      fs.rmSync(src, { force: true });
+      if (x.aborted) throw new JobError('canceled', 'Canceled.');
+      if (x.code !== 0) throw new JobError('internal', 'ffmpeg could not take the voice-over out of the reel video.');
+      say(ctx, 'info', 'Voice-over: the sound track of the earlier reel');
+    } else await download(d.audio.url, path.join(proj, 'assets', audioName), { signal: ctx.signal, max: MAX_AUDIO });
     audioDur = (await probeMedia(P, path.join(proj, 'assets', audioName), ctx.signal)).durationSec;
   }
   const idx = path.join(proj, 'index.html');
@@ -367,6 +380,7 @@ async function renderComposition(ctx, { videoName, coverName, coverKind = 'cover
   fs.rmSync(proj, { recursive: true, force: true });
   const meta = { mode: 'render', durationSec: info.durationSec, sizeBytes: fs.statSync(video).size, width: info.width, height: info.height,
     hasAudio: info.hasAudio, warnings: chk.warnings.length, ...(presenceCheck ? { presenceCheck } : {}), ...(checks && Object.keys(checks).length ? { checks } : {}), ...(enc && enc.previewBytes ? { previewBytes: enc.previewBytes } : {}),
+    ...(ctx.editSummary ? { edit: ctx.editSummary } : {}),
     files: [[videoName, 'video', 'video/mp4'], ...(enc && enc.preview ? [[enc.preview, 'preview', 'video/mp4']] : []), [coverName, coverKind, 'image/jpeg']] };
   if (info.width !== W || info.height !== H) say(ctx, 'warn', `HyperFrames rendered ${info.width}×${info.height}, expected ${W}×${H}`);
   fs.writeFileSync(path.join(dir, 'result.json'), JSON.stringify(meta), { mode: 0o600 });
@@ -508,7 +522,14 @@ export async function run(ctx) {
     await claudeLoop(ctx, specWithModules(ctx, d.claude), { preset: 'ask' });
     return undefined;
   }
-  return renderComposition(ctx, { videoName: 'video.mp4', coverName: 'cover.jpg', label: 'render' });
+  if (d.edit) {   // "Make it again" (lib/jobs/hf_edit.mjs): Claude changes the composition first
+    const edit = cleanEdit(d.edit);
+    if (!edit || edit.engine !== 'hf') throw new JobError('invalid_request', 'edit: not a HyperFrames edit', { retryable: false });
+    const r = await runHfEdit(ctx, edit);
+    d.composition = { files: r.files };
+    ctx.editSummary = r.summary;
+  }
+  return renderComposition(ctx, { videoName: 'video.mp4', coverName: 'cover.jpg', label: d.edit ? 'edit' : 'render' });
 }
 
 export function runPreview(ctx) {

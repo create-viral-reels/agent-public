@@ -23,6 +23,7 @@ import { MAX_LEN_SEC, lenTimeoutMs, lenTimeoutSec, ServerFail } from './common.m
 import { cleanKit, fetchKit, fetchKitFile, applyHostToReel, applyLogoToReel, kitPrompt, BRAND_GUIDE, MAX_KIT_CLIPS_USED } from './kit.mjs';
 import { cleanCustomStyle, ensureCustomStyle, CUSTOM_ID } from './custom_style.mjs';
 import { cleanVisuals, visualsPrompt, fromStudioScan } from './presence.mjs';
+import { cleanEdit, fetchCapped, fetchEditInputs, unpackProject, packProject, parseScenes, changedOther, stripUploads, editPrompt, rebuildLines, restorePrompt, revoicePrompt, MAX_PROJECT_BYTES } from './reel_edit.mjs';
 import { loadRegistry, resolveModules, isOn, filterKit, writeModulesMd, applyReelSwitches, modulesPromptLine, legacyVisualKeys, runChecks, presenceCheck, applyPencilHandToReel, applyDialogueToReel } from './modules.mjs';
 
 const STYLE_ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
@@ -371,7 +372,7 @@ export async function renderFilm(ctx, proj, { draft = false, stops = [] }, ops) 
 }
 
 /** What Claude is asked to do. Everything it needs is in the workspace; the user is not there to answer. */
-export function studioPrompt(a, { voiced, blender = false, styleRel = null, kit = '', modules = false }) {
+export function studioPrompt(a, { voiced, blender = false, styleRel = null, kit = '', modules = false, extra = [] }) {
   const S = styleRel || `studio/styles/${a.style}`;
   const P = `videos/${NAME}`;
   const B = `node studio/tools/studio.mjs blender`;
@@ -435,6 +436,7 @@ export function studioPrompt(a, { voiced, blender = false, styleRel = null, kit 
     ...shots,
     ...take,
     ...(kit ? [kit, ''] : []),
+    ...extra,   // a reel edit without a saved project (reel_edit.mjs rebuildLines): the user's request
     `Write videos/${NAME}/scenes/index.js (more files in videos/${NAME}/scenes/ are fine). Then:`,
     `- Run: node studio/tools/studio.mjs stills videos/${NAME} <6-10 times in seconds>   and LOOK at videos/${NAME}/stills/sheet.jpg.`,
     `- Fix what looks wrong (overlaps, text outside the safe area, empty frames, frozen beats) and look again. At most 3 rounds.`,
@@ -505,6 +507,8 @@ export async function run(ctx) {
   const voiceOpts = cleanVoiceOptions(d.voiceOptions);
   const recording = cleanRecording(d.voiceRecording);
   const styleSet = cleanStyleSettings(d.styleSettings, st);
+  const edit = cleanEdit(d.edit);   // a reel edit (lib/jobs/reel_edit.mjs): mode scenes | rebuild
+  if (edit && blender) throw new JobError('unavailable', '3D reels cannot be edited yet. Make the reel again from its inputs.', { retryable: false });
 
   // the workspace
   const ws = path.join(dir, 'ws');
@@ -519,9 +523,15 @@ export async function run(ctx) {
   }
   log('info', `CVR Studio: template ${a.style} (${st.name}), ${a.lenSec} s, ${a.lang}${a.voiceId ? ', ElevenLabs voice' : ''}${blender ? ', Blender HD 3D' : ''}`);
 
+  const proj = path.join(ws, 'videos', NAME);
+  const key = ctx.secrets.elevenKey || '';
+  let voiced = false, voice = null, checks = {}, presenceCheck = null, editInfo = null, spec = null, claudeOpts = null;
+  if (edit && edit.mode === 'scenes') {
+    // the saved project of the reel: Claude changes only the picked scenes, the voice stays (runSceneEdit)
+    ({ voiced, voice, editInfo } = await runSceneEdit(ctx, ws, proj, { a, d, edit, kit, mods, key, voiceOpts, styleRel, log }));
+  } else {
   ctx.progress('new', 'Preparing the template', 2);
   await studio(ctx, ws, ['new', NAME, '--style', a.style, '--lang', a.lang], { timeoutMs: 60_000, label: 'new' });
-  const proj = path.join(ws, 'videos', NAME);
   fs.writeFileSync(path.join(proj, 'script.txt'), script, { mode: 0o600 });
   fs.rmSync(path.join(proj, 'scenes', '01-hook.js'), { force: true });   // the engine's starter scene: Claude writes index.js
   const setKeys = applyStyleSettings(proj, styleSet);   // the Templates page choice (cvr-animation "stage")
@@ -531,24 +541,13 @@ export async function run(ctx) {
   }
 
   // the project kit: files into assets/kit/, the host look into reel.json, up to 3 clips as footage
-  const footage = [];
-  let logoMark = null;
-  if (kit) {
-    ctx.progress('new', 'Getting the project kit', 4);
-    await fetchKit(kit, proj, { signal: ctx.signal });
-    if (applyHostToReel(proj, kit.host)) log('info', 'Kit: host look set in reel.json');
-    // the corner logo: the engine draws it at the module's position and size (modules mode, logo ON)
-    if (mods.mode === 'modules' && isOn(mods, 'logo')) {
-      logoMark = applyLogoToReel(proj, kit, logoPlacement(d));
-      if (logoMark) log('info', `Kit: corner logo ${logoMark.position}, ${logoMark.size}`);
-    }
-    for (const f of kit.files.filter((x) => x.kind === 'clip').slice(0, MAX_KIT_CLIPS_USED)) {
-      try {
-        await studio(ctx, ws, ['footage', 'add', NAME, path.join(proj, f.rel), '--name', f.name, '--to', '15'], { timeoutMs: 5 * 60_000, label: `footage ${f.name}` });
-        footage.push(f.name);
-      } catch (e) { if (e.type === 'canceled') throw e; log('warn', `Kit clip ${f.name} could not be added: ${e.message}`); }
-    }
-    log('info', `Kit: ${kit.files.length} file(s)${kit.host ? ', host look' : ''}${footage.length ? `, ${footage.length} clip(s) as footage` : ''}`);
+  const { footage, logoMark } = await addKit(ctx, ws, proj, kit, mods, d, log);
+  // a reel edit without a saved project: the user's request, pictures and pasted text (reel_edit.mjs)
+  let editLines = [];
+  if (edit) {
+    ctx.progress('new', 'Getting your pictures', 4);
+    editLines = rebuildLines(edit, await fetchEditInputs(edit, ws, { proj, signal: ctx.signal }));
+    log('info', `Edit (${edit.label}): made again from the script with your request${edit.attachments.length ? `, ${edit.attachments.length} picture(s)` : ''}`);
   }
   // the pencil hand (module pencil_hand ON): the engine draws the hand, the paper and the graphite (reel.json pencilHand)
   const pencil = applyPencilHandToReel(proj, mods, kit);
@@ -557,8 +556,7 @@ export async function run(ctx) {
   const speakers = applyDialogueToReel(proj, mods);
   if (speakers.length) log('info', `Dialogue voices: ${speakers.join(', ')}`);
   // voice (optional): the key goes to this one process only. A draft may use the Mac's free voice (Project settings).
-  const key = ctx.secrets.elevenKey || '';
-  let voiced = false, audioFile = null;
+  let audioFile = null;
   if (recording) {
     ctx.progress('voice', 'Getting your recording', 5);
     audioFile = await fetchRecording(recording, path.join(proj, 'audio'), { signal: ctx.signal });
@@ -577,7 +575,7 @@ export async function run(ctx) {
     voiced = fs.existsSync(path.join(proj, 'build', 'words.json'));
     if (plan.draft) log('info', 'Draft voice: the free voice of this Mac (drafts only; the final reel uses ElevenLabs).');
   } else if (a.voiceId) log('warn', 'Voice requested but no ElevenLabs key on this Mac: the reel has music and on-screen text only.');
-  const voice = plan ? voiceSummary(proj, plan) : null;
+  voice = plan ? voiceSummary(proj, plan) : null;
   if (voice && voice.credits != null) log('info', `Voice cost: ${voice.credits} ElevenLabs credits${voice.creditsLeft != null ? `, ${voice.creditsLeft} left` : ''}`);
   // the core parts (captions, music, sound effects: always on): the music mood and level, the sound effects level.
   // After the voice step: the music level is set from the template's gain with or without a voice.
@@ -604,8 +602,8 @@ export async function run(ctx) {
   const modular = mods.mode === 'modules';
   const visuals = modular ? null : cleanVisuals(d.visuals, legacyVisualKeys(reg));   // legacy: what the reel shows
   const kitText = kitPrompt(kit, a.style, { footage, theme: a.theme, modules: modular, logoMark }) + visualsPrompt(visuals, 'studio/guides/modules/', legacyVisualKeys(reg));
-  const spec = { preset: 'studio', model: a.model, prompt: studioPrompt(a, { voiced, blender, styleRel, kit: kitText, modules: modular }), system: STUDIO_SYSTEM, timeoutSec: studioTimeoutSec(a.lenSec, { blender }) };
-  const claudeOpts = {
+  spec = { preset: 'studio', model: a.model, prompt: studioPrompt(a, { voiced, blender, styleRel, kit: kitText, modules: modular, extra: editLines }), system: STUDIO_SYSTEM, timeoutSec: studioTimeoutSec(a.lenSec, { blender }) };
+  claudeOpts = {
     P, jobDir: ws, env: ctx.studioExtra, signal: ctx.signal, onSpawn: ctx.onSpawn, authCheck: ctx.authCheck, ai: ctx.ai,
     onLog: (kind, text) => log(kind === 'tool' ? 'tool' : 'claude', String(text).split(ws).join('<ws>')),
   };
@@ -617,8 +615,10 @@ export async function run(ctx) {
     throw new JobError('bad_output', 'Claude did not write the scenes of the reel.');
   }
   // the checks of the ON modules (characters: the pose files in the scenes, then the level). Never fatal.
-  const checks = await runChecks(checkEnv(ctx, ws, proj, kit, { spec, claudeOpts, log }), mods);
-  const presenceCheck = checks.characters && checks.characters.level ? checks.characters : null;   // the legacy field
+  checks = await runChecks(checkEnv(ctx, ws, proj, kit, { spec, claudeOpts, log }), mods);
+  presenceCheck = checks.characters && checks.characters.level ? checks.characters : null;   // the legacy field
+  if (edit) editInfo = { mode: 'rebuild', voice: voice ? 'new' : 'kept', changedOther: [], scenes: edit.scenes.map((x) => x.n) };
+  }
 
   // 3D: every shot again in HD (Claude rendered drafts), then the polish check (logged, never fatal)
   const stops = blender && !a.draft ? cleanStops(d.stops) : [];
@@ -668,17 +668,156 @@ export async function run(ctx) {
   }
   const phone = phoneCopyPath(out);
   if (phone) { const dst = path.join(dir, 'phone.mp4'); fs.rmSync(dst, { force: true }); try { fs.linkSync(phone, dst); } catch { fs.copyFileSync(phone, dst); } }
+  // the frame strip and the saved project, for a later edit of this reel (never fatal)
+  const saved = await saveForEdit(ctx, ws, proj, dir, log);
   if (!fs.existsSync(path.join(dir, 'render.mp4'))) throw new JobError('internal', 'The CVR Studio engine wrote no video file.');
   const enc = await makeReelFiles(ctx, path.join(dir, 'render.mp4'), dir);   // video.mp4 (Instagram) + preview.mp4 (panel)
   fs.rmSync(path.join(dir, 'render.mp4'), { force: true });
   const meta = { durationSec: await probeDuration(P, path.join(dir, 'video.mp4')), sizeBytes: enc.videoBytes,
     ...(enc.previewBytes ? { previewBytes: enc.previewBytes } : {}), width: 1080, height: 1920,
     ...(presenceCheck ? { presenceCheck } : {}), ...(Object.keys(checks).length ? { checks } : {}),
-    ...(voice ? { voice } : {}), ...(phone ? { phoneBytes: fs.statSync(path.join(dir, 'phone.mp4')).size } : {}) };
+    ...(voice ? { voice } : {}), ...(phone ? { phoneBytes: fs.statSync(path.join(dir, 'phone.mp4')).size } : {}),
+    ...(saved.files.length ? { extra: saved.files.map((f) => ({ name: f.name, kind: f.kind, contentType: f.contentType })) } : {}),
+    ...(saved.strip ? { strip: saved.strip } : {}), ...(editInfo ? { edit: editInfo } : {}) };
   fs.writeFileSync(path.join(dir, 'result.json'), JSON.stringify(meta), { mode: 0o600 });
   log('result', `Rendered ${meta.durationSec != null ? `${meta.durationSec} s, ` : ''}${(meta.sizeBytes / 1048576).toFixed(1)} MB (${st.name})`);
   fs.rmSync(ws, { recursive: true, force: true });
   await finish(ctx, meta);
+}
+
+/** The project kit: files into assets/kit/, the host look into reel.json, up to 3 clips as footage. */
+export async function addKit(ctx, ws, proj, kit, mods, d, log) {
+  const footage = [];
+  let logoMark = null;
+  if (!kit) return { footage, logoMark };
+  ctx.progress('new', 'Getting the project kit', 4);
+  await fetchKit(kit, proj, { signal: ctx.signal });
+  if (applyHostToReel(proj, kit.host)) log('info', 'Kit: host look set in reel.json');
+  // the corner logo: the engine draws it at the module's position and size (modules mode, logo ON)
+  if (mods.mode === 'modules' && isOn(mods, 'logo')) {
+    logoMark = applyLogoToReel(proj, kit, logoPlacement(d));
+    if (logoMark) log('info', `Kit: corner logo ${logoMark.position}, ${logoMark.size}`);
+  }
+  for (const f of kit.files.filter((x) => x.kind === 'clip').slice(0, MAX_KIT_CLIPS_USED)) {
+    try {
+      fs.rmSync(path.join(proj, 'footage', f.name), { recursive: true, force: true });   // an edit: made again
+      await studio(ctx, ws, ['footage', 'add', NAME, path.join(proj, f.rel), '--name', f.name, '--to', '15'], { timeoutMs: 5 * 60_000, label: `footage ${f.name}` });
+      footage.push(f.name);
+    } catch (e) { if (e.type === 'canceled') throw e; log('warn', `Kit clip ${f.name} could not be added: ${e.message}`); }
+  }
+  log('info', `Kit: ${kit.files.length} file(s)${kit.host ? ', host look' : ''}${footage.length ? `, ${footage.length} clip(s) as footage` : ''}`);
+  return { footage, logoMark };
+}
+
+/** `studio scenes reel --stills --out <out>`: the scenes with a still and a signature each, or null (never fatal). */
+export async function sceneScan(ctx, ws, out, log) {
+  try {
+    const r = await studio(ctx, ws, ['scenes', NAME, '--stills', '--out', out, '--json'], { timeoutMs: 10 * 60_000, label: 'scenes' });
+    return parseScenes(r.stdout);
+  } catch (e) {
+    if (e.type === 'canceled') throw e;
+    log('warn', `Scene stills: ${e.message}`);
+    return null;
+  }
+}
+
+/** After the export: the frame strip (strip-NN.jpg) and the saved project (project.tgz) in the job folder. */
+export async function saveForEdit(ctx, ws, proj, dir, log) {
+  const res = { files: [], strip: null };
+  if (!fs.existsSync(path.join(studioDir(ctx.P), 'tools', 'scenes.mjs'))) return res;   // an engine without `scenes`
+  ctx.progress('export', 'Making the frame strip', 95);
+  const scan = await sceneScan(ctx, ws, 'strip', log);
+  if (scan) {
+    const up = stripUploads(proj, scan, dir);
+    res.files.push(...up.files);
+    res.strip = up.strip;
+  }
+  try {
+    const packed = packProject(proj, path.join(dir, 'project.tgz'));
+    if (packed) res.files.push({ name: 'project.tgz', kind: 'project', path: packed.path, contentType: 'application/gzip' });
+    else log('warn', `The project is larger than ${MAX_PROJECT_BYTES / 1048576} MB: it is not saved, so an edit makes the reel again.`);
+  } catch (e) { log('warn', `The project could not be saved: ${e.message}`); }
+  if (res.strip) log('info', `Frame strip: ${res.strip.scenes.length} scene(s)${res.files.some((f) => f.kind === 'project') ? ', project saved for edits' : ''}`);
+  return res;
+}
+
+/**
+ * A reel edit with the saved project (mode scenes): open project.tgz, add the kit clips again (and the CVR Animation
+ * take), get the user's pictures and text, scan the scenes, let Claude change the picked scenes, make a new voice only
+ * when allowed and the script changed, then compare every other scene and ask Claude once to put back a changed one.
+ */
+export async function runSceneEdit(ctx, ws, proj, { a, d, edit, kit, mods, key, voiceOpts, styleRel, log }) {
+  ctx.progress('new', 'Opening the saved reel', 2);
+  const tgz = path.join(ctx.dir, 'project.in.tgz');
+  await fetchCapped(edit.project.url, tgz, { cap: MAX_PROJECT_BYTES, size: edit.project.size, sha256: edit.project.sha256, label: 'saved project of the reel', signal: ctx.signal });
+  const n = unpackProject(tgz, proj);
+  fs.rmSync(tgz, { force: true });
+  log('info', `Edit (${edit.label}): the saved reel project (${n} files)`);
+  await addKit(ctx, ws, proj, kit, mods, d, log);
+  if (a.style === 'cvr-animation' && fs.existsSync(path.join(proj, 'animation', 'production.json'))) {
+    ctx.progress('new', 'Rendering the animation take again', 3);
+    try { await studio(ctx, ws, ['animation', 'render', NAME], { timeoutMs: lenTimeoutMs(20 * 60_000, a.lenSec), label: 'animation render' }); }
+    catch (e) { if (e.type === 'canceled') throw e; log('warn', `CVR Animation: ${e.message}`); }
+  }
+  ctx.progress('new', 'Getting your pictures', 4);
+  const inputs = await fetchEditInputs(edit, ws, { proj, signal: ctx.signal });
+  fs.cpSync(path.join(proj, 'scenes'), path.join(ws, 'edit', 'original-scenes'), { recursive: true });
+  const scriptFile = path.join(proj, 'script.txt');
+  const readScript = () => { try { return fs.readFileSync(scriptFile, 'utf8'); } catch { return ''; } };
+  const scriptBefore = readScript();
+  let voiced = fs.existsSync(path.join(proj, 'build', 'words.json'));
+  ctx.progress('compose', 'Looking at the scenes', 6);
+  const before = await sceneScan(ctx, ws, 'build/before', log);
+  const sceneList = before ? before.scenes.map((s) => ({ n: s.n, id: s.id, t0: s.t0, t1: s.t1, text: s.text })) : edit.scenes;
+  const picks = edit.scenes.map((s) => s.n);
+  const spec = { preset: 'studio_edit', model: a.model, animation: a.style === 'cvr-animation', system: STUDIO_SYSTEM, timeoutSec: studioTimeoutSec(a.lenSec),
+    prompt: editPrompt(a, edit, inputs, { styleRel, voiced, sceneList }) };
+  const claudeOpts = {
+    P: ctx.P, jobDir: ws, env: ctx.studioExtra, signal: ctx.signal, onSpawn: ctx.onSpawn, authCheck: ctx.authCheck, ai: ctx.ai,
+    onLog: (kind, text) => log(kind === 'tool' ? 'tool' : 'claude', String(text).split(ws).join('<ws>')),
+  };
+  ctx.progress('compose', picks.length ? `Claude is changing scene${picks.length > 1 ? 's' : ''} ${picks.join(', ')}` : 'Claude is changing the reel', 10);
+  const r = await runClaude(spec, claudeOpts);
+  if (r.usage) ctx.claudeUsage = r.usage;
+  const fix = async (prompt) => {
+    try { const x = await runClaude({ ...spec, prompt, timeoutSec: Math.min(spec.timeoutSec, 900) }, claudeOpts); ctx.claudeUsage = addUsage(ctx.claudeUsage, x.usage); }
+    catch (e) { if (e.type === 'canceled') throw e; if (e.usage) ctx.claudeUsage = addUsage(ctx.claudeUsage, e.usage); log('warn', `Edit: the follow-up request failed: ${e.message}`); }
+  };
+  // the voice: new only when the user allowed it and the script changed
+  let voiceState = 'kept', voice = null;
+  if (readScript().trim() !== scriptBefore.trim()) {
+    const plan = edit.allowVoice ? voicePlan(a, { key, options: voiceOpts }) : null;
+    if (!plan || plan.draft) {
+      fs.writeFileSync(scriptFile, scriptBefore, { mode: 0o600 });
+      log('warn', edit.allowVoice ? 'The spoken words changed, but this Mac has no ElevenLabs key: the voice-over stays as it was.'
+        : 'Claude changed the script, but the request did not allow a new voice: the voice-over stays as it was.');
+    } else {
+      ctx.progress('voice', 'Recording the new voice-over', 30);
+      await studio(ctx, ws, plan.args, { extra: plan.env, timeoutMs: lenTimeoutMs(10 * 60_000, a.lenSec), label: 'voice' });
+      voiced = fs.existsSync(path.join(proj, 'build', 'words.json'));
+      voice = voiceSummary(proj, plan);
+      voiceState = 'new';
+      ctx.progress('compose', 'Claude is fitting the scenes to the new voice', 40);
+      await fix(revoicePrompt());
+    }
+  }
+  // the scenes the user did not pick must look the same (same code + same voice = the same frames)
+  let changed = [];
+  if (picks.length && voiceState === 'kept' && before) {
+    ctx.progress('compose', 'Checking the other scenes', 45);
+    const after = await sceneScan(ctx, ws, 'build/after', log);
+    changed = changedOther(before, after, picks);
+    if (changed.length) {
+      log('warn', `Scene(s) ${changed.join(', ')} changed but were not picked: Claude puts them back`);
+      ctx.progress('compose', 'Claude is putting back the other scenes', 48);
+      await fix(restorePrompt(changed));
+      const again = await sceneScan(ctx, ws, 'build/after', log);
+      if (again) changed = changedOther(before, again, picks);
+    }
+    log(changed.length ? 'warn' : 'info', changed.length ? `Scene(s) ${changed.join(', ')} still differ from the old reel.` : 'The other scenes are the same as before.');
+  }
+  for (const f of ['build/before', 'build/after']) fs.rmSync(path.join(proj, f), { recursive: true, force: true });
+  return { voiced, voice, editInfo: { mode: 'scenes', voice: voiceState, changedOther: changed, scenes: picks } };
 }
 
 /** The text of the project's scene files (videos/reel/scenes/*.js), for the character check. */

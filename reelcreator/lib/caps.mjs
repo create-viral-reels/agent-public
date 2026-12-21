@@ -94,6 +94,8 @@ export async function collectCaps(P) {
     hyperframes: hyperframesInfo(P),
     carousel: carouselInfo(P),
     transcode: { installed: !!ffmpeg },   // reel_transcode: the small copy of an old reel (lib/jobs/reel_transcode.mjs)
+    // the reel edit (lib/jobs/reel_edit.mjs, reel_strip.mjs): the engine's `studio scenes` and ffmpeg
+    reelEdit: { installed: !!ffmpeg && fs.existsSync(path.join(P.engineDir, 'studio', 'tools', 'scenes.mjs')), hf: true },
     styles: eng.styles,
     slots: { render: SLOTS.render, claude: SLOTS.claude },
   };

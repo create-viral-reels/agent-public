@@ -9,18 +9,19 @@ import { aiChoice, runMinimax } from './minimax.mjs';
 import { STUDIO_3D_ENABLED } from './flags.mjs';
 
 export const MODELS = ['opus', 'sonnet', 'haiku'];
-export const PRESETS = ['ask', 'inspire', 'research', 'repair', 'studio', 'template'];
+export const PRESETS = ['ask', 'inspire', 'research', 'repair', 'studio', 'template', 'studio_edit', 'hf_edit'];
 export const MAX_PROMPT = 200_000;
 export const MAX_TIMEOUT_SEC = 600;
 // studio: Claude writes and checks a whole CVR Studio reel (scenes, stills, check), so it may take longer;
 // a Blender HD 3D template (3d-story) also previews and draft-renders its 3D shots (STYLE.md: 3D renders take time): 1 h
 // template: Claude writes a whole new template folder from a built-in one and renders its demo stills (template_create)
-export const MAX_TIMEOUT_SEC_BY = { studio: 3600, template: 2700 };
-export const DEFAULT_TIMEOUT_SEC = { ask: 300, inspire: 360, research: 300, repair: 120, studio: 1800, template: 2400 };
+// studio_edit: a reel edit (lib/jobs/reel_edit.mjs): Claude changes the picked scenes of a saved reel project
+export const MAX_TIMEOUT_SEC_BY = { studio: 3600, template: 2700, studio_edit: 3600, hf_edit: 1800 };
+export const DEFAULT_TIMEOUT_SEC = { ask: 300, inspire: 360, research: 300, repair: 120, studio: 1800, template: 2400, studio_edit: 1800, hf_edit: 900 };
 // Safe floors: a spec never runs Claude for less than this (a unit slip once gave the studio step 1.8 s).
 // studio is agent-made (studio_render.mjs), so its base 30 min is the floor; every other preset gets MIN_TIMEOUT_SEC.
 export const MIN_TIMEOUT_SEC = 30;
-export const MIN_TIMEOUT_SEC_BY = { studio: 1800 };
+export const MIN_TIMEOUT_SEC_BY = { studio: 1800, studio_edit: 300, hf_edit: 300 };
 export const STYLE_ID_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
 // Only these environment values reach a studio / template Claude run (and through it the studio commands it runs).
 const PASS_ENV = ['STUDIO_EXTRA_STYLES'];
@@ -57,6 +58,7 @@ export function sanitizeSpec(spec, defaults = {}) {
   const t = Number.isFinite(+s.timeoutSec) && +s.timeoutSec > 0 ? +s.timeoutSec : DEFAULT_TIMEOUT_SEC[out.preset];
   out.timeoutSec = Math.min(MAX_TIMEOUT_SEC_BY[out.preset] ?? MAX_TIMEOUT_SEC, Math.max(MIN_TIMEOUT_SEC_BY[out.preset] ?? MIN_TIMEOUT_SEC, t));
   out.frames = s.frames === true;
+  if (out.preset === 'studio_edit') out.animation = s.animation === true;   // CVR Animation: the take commands too
   if (out.preset === 'template') {   // the one style folder Claude may write (the agent sets it from the job, never Claude)
     if (typeof s.styleId !== 'string' || !STYLE_ID_RE.test(s.styleId)) throw new JobError('invalid_request', 'template: styleId is missing');
     out.styleId = s.styleId;
@@ -131,6 +133,23 @@ export function buildArgs(spec, { jobDir, threeD = STUDIO_3D_ENABLED } = {}) {
         'Bash(node studio/tools/studio.mjs animation stills:*)', 'Bash(node studio/tools/studio.mjs animation render:*)',
         'Bash(node studio/tools/studio.mjs animation faces:*)', 'Bash(node studio/tools/studio.mjs animation stage:*)',
         ...(threeD ? FILM_ALLOWED.map((c) => `Bash(node studio/tools/studio.mjs film ${c}:*)`) : []), ...NO_WEB);
+      break;
+    case 'studio_edit':   // a reel edit (lib/jobs/reel_edit.mjs): cwd = the job's workspace with the saved project in
+      // videos/reel/. Files in videos/ only. Only the commands that look at a reel: stills, check and scenes (the scene
+      // list); for CVR Animation also the take commands that work inside the project (check, stills, render). No
+      // render, mix, export, voice, Blender, film or web: the agent renders, and records a new voice itself.
+      a.push(...STREAM, '--setting-sources', '', '--append-system-prompt', spec.system,
+        '--tools', 'Read,Write,Edit,Glob,Grep,Bash',
+        '--allowedTools', 'Read', 'Glob', 'Grep', editRule(jobDir, 'videos'),
+        'Bash(node studio/tools/studio.mjs stills:*)', 'Bash(node studio/tools/studio.mjs check:*)',
+        'Bash(node studio/tools/studio.mjs scenes:*)',
+        ...(spec.animation ? ['Bash(node studio/tools/studio.mjs animation check:*)', 'Bash(node studio/tools/studio.mjs animation stills:*)',
+          'Bash(node studio/tools/studio.mjs animation render:*)'] : []), ...NO_WEB);
+      break;
+    case 'hf_edit':   // a HyperFrames reel edit (lib/jobs/hf_edit.mjs): cwd = the job folder. Read anywhere in it (the
+      // pictures, notes and old frames in edit/), write only edit/work/ (index.html). No shell, no web.
+      a.push(...STREAM, '--setting-sources', '', '--append-system-prompt', spec.system,
+        '--tools', 'Read,Write,Edit,Glob,Grep', '--allowedTools', 'Read', 'Glob', 'Grep', editRule(jobDir, 'edit/work'), ...NO_WEB);
       break;
     case 'template':   // a new CVR Studio template (lib/jobs/template_create.mjs): cwd = the job folder. Read anywhere
       // (frames/, the 52 templates in styles/, guide/, the engine in studio/), write only the new style folder ./out/<id>/,
@@ -271,7 +290,7 @@ function modelUsed(data, alias) {
 
 /** studio / template runs: the job's workspace and the allowed extra values (ctx.env); nothing for other presets. */
 export function studioEnvFor(spec, ctx) {
-  if (spec.preset !== 'studio' && spec.preset !== 'template') return {};
+  if (spec.preset !== 'studio' && spec.preset !== 'template' && spec.preset !== 'studio_edit') return {};
   const out = { STUDIO_WORKSPACE: ctx.jobDir };
   for (const k of PASS_ENV) if (ctx.env && typeof ctx.env[k] === 'string' && ctx.env[k]) out[k] = ctx.env[k];
   return out;

@@ -20,6 +20,7 @@ import * as carouselRender from './carousel_render.mjs';
 import * as kitDraw from './kit_draw.mjs';
 import * as templateCreate from './template_create.mjs';
 import * as reelTranscode from './reel_transcode.mjs';
+import * as reelStrip from './reel_strip.mjs';
 
 export const HANDLERS = {
   claude_ask: { run: claudeAsk.run },
@@ -35,6 +36,7 @@ export const HANDLERS = {
   kit_draw: { run: kitDraw.run },                  // kit images: engine `studio draw` (KIT-AND-TEMPLATES-PLAN)
   template_create: { run: templateCreate.run },    // a new template: Claude preset template + `studio check|demo`
   reel_transcode: { run: reelTranscode.run, resume: reelTranscode.resume },   // "Make small copy" of an old reel (ffmpeg)
+  reel_strip: { run: reelStrip.run, resume: reelStrip.resume },   // the frame strip of an old reel (ffmpeg; reel edit)
 };
 
 export const MAX_LOG_LINES = 2000;   // per job run (contract §4.4)
@@ -47,7 +49,8 @@ const ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 class Canceled extends Error {}
 
 // The inputs that make a reel (server jobs/handlers/render.py LEASE_KEYS): equal keys = the same reel.
-const REEL_KEYS = ['style', 'scriptText', 'lang', 'lenSec', 'voiceId', 'music', 'draft', 'title', 'theme', 'overrides', 'characters'];
+const REEL_KEYS = ['style', 'scriptText', 'lang', 'lenSec', 'voiceId', 'music', 'draft', 'title', 'theme', 'overrides', 'characters',
+  'edit'];   // a reel edit (reel_edit.mjs) is never the same reel as its source
 const stable = (v) => (Array.isArray(v) ? v.map(stable)
   : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, stable(v[k])])) : v);
 export function reelKey(data) {
