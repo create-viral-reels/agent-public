@@ -17,6 +17,7 @@ import { pipeline } from 'node:stream/promises';
 import { execFileSync } from 'node:child_process';
 import { JobError } from '../claude.mjs';
 import { fetchRetry } from '../retry.mjs';
+import { cleanMarks, cleanMarkImages, markLines } from './marks.mjs';
 
 export const MAX_PROJECT_BYTES = 150 * 1024 * 1024;   // a larger project is not saved (the next edit rebuilds)
 export const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
@@ -40,7 +41,8 @@ export function cleanEdit(e) {
   const mode = e.mode === 'scenes' || e.mode === 'rebuild' ? e.mode : null;
   if (!mode) throw bad('mode must be scenes or rebuild');
   const instructions = typeof e.instructions === 'string' ? e.instructions.replace(/\r\n/g, '\n').trim().slice(0, MAX_INSTRUCTIONS) : '';
-  if (!instructions) throw bad('the instructions are empty');
+  const marks = cleanMarks(e.marks);   // region marks of the frame editor (lib/jobs/marks.mjs)
+  if (!instructions && !marks.some((m) => m.note)) throw bad('the instructions are empty');
   const texts = (Array.isArray(e.texts) ? e.texts : []).filter((x) => typeof x === 'string' && x.trim()).slice(0, MAX_TEXTS).map((x) => x.trim().slice(0, MAX_TEXT));
   const scenes = [];
   for (const s of Array.isArray(e.scenes) ? e.scenes.slice(0, 60) : []) {
@@ -73,7 +75,7 @@ export function cleanEdit(e) {
     if (f && Number.isInteger(f.n) && f.n > 0 && httpUrl(f.url)) frames.push({ n: f.n, t: num(f.t), url: f.url });
   }
   return {
-    mode, instructions, texts, scenes, attachments, project, frames,
+    mode, instructions, texts, scenes, attachments, project, frames, marks, markImages: cleanMarkImages(e.markImages),
     allowVoice: e.allowVoice === true, label: oneLine(e.label, 80) || 'Edit',
     sceneCount: Number.isInteger(e.sceneCount) && e.sceneCount >= 0 ? e.sceneCount : scenes.length,
     stripSource: ['scenes', 'video', 'composition'].includes(e.stripSource) ? e.stripSource : null,
@@ -139,14 +141,20 @@ export async function fetchEditInputs(edit, ws, { proj = null, signal, fetchFile
     try { await fetchFile(f.url, path.join(dir, name), { cap: 8 * 1024 * 1024, label: `frame ${f.n} of the earlier reel`, signal }); frames.push({ n: f.n, t: f.t, rel: `edit/${name}` }); }
     catch (e) { if (e.type === 'canceled') throw e; }   // a missing old frame only makes the prompt shorter
   }
-  return { images, notes, frames };
+  // the scene stills with the marks drawn on them (the server's; the agent draws the exact frames when it can)
+  const markImages = [];
+  for (const m of edit.markImages || []) {
+    try { await fetchFile(m.url, path.join(dir, 'marks', m.name), { cap: 8 * 1024 * 1024, size: m.size, label: `marked frame of scene ${m.scene}`, signal }); markImages.push({ scene: m.scene, rel: `edit/marks/${m.name}` }); }
+    catch (e) { if (e.type === 'canceled') throw e; }   // a missing picture: the prompt still has the positions
+  }
+  return { images, notes, frames, markImages };
 }
 
 // ── the saved project (project.tgz) ─────────────────────────────────────────────────────────────────────────────
 // Left out: the outputs, the stills, the build videos and chunks, the mix, the edit compare stills, and the frame
 // folders of footage/ (kit clips are added again from the kit; a CVR Animation take is rendered again).
 const SKIP_TOP = new Set(['out', 'stills', 'strip', 'node_modules', '.git']);
-const SKIP_BUILD = /^(_chunks|before|after|_sheet\.html|.*\.mp4|mix\.wav|render-errors\.txt)$/;
+const SKIP_BUILD = /^(_chunks|before|after|marks|_sheet\.html|.*\.mp4|mix\.wav|render-errors\.txt)$/;
 
 /** The files of a project to save, relative to it (sorted). */
 export function projectFiles(proj) {
@@ -256,9 +264,10 @@ const fmt = (t) => (typeof t === 'number' ? t.toFixed(2) : '?');
 function requestLines(edit, inputs) {
   return [
     'The user\'s request (follow it exactly; it may be in any language):',
-    '"""', q(edit.instructions), '"""',
+    '"""', q(edit.instructions || '(no general request: the marks below say what to change)'), '"""',
     inputs.notes ? `The user also pasted text for this change: ${inputs.notes} (read it).` : '',
     inputs.images.length ? `The user attached pictures. LOOK at each one with the Read tool: ${inputs.images.join(', ')}. Use them as the request says (a reference for the look, a layout to copy, or a picture to show). The same files are in videos/${NAME}/assets/edit/: to show one in the reel, use ui.img('assets/edit/<name>', {w, h, fit: 'contain'}), only when the request asks to show it.` : '',
+    ...markLines(edit.marks || [], { probe: inputs.marksProbe || null, serverImages: inputs.markImages || [], engine: 'studio' }),
   ].filter(Boolean);
 }
 

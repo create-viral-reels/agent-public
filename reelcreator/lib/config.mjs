@@ -77,6 +77,7 @@ export function tunables(env = process.env) {
     backoffBaseMs: num(env.RC_BACKOFF_BASE_MS, 1000),
     backoffMaxMs: num(env.RC_BACKOFF_MAX_MS, 30_000),
     statusEveryMs: num(env.RC_STATUS_EVERY_MS, 5 * 60_000),
+    cancelWaitMs: num(env.RC_CANCEL_WAIT_MS, 5000),             // a cancelled job's handler gets this long to stop, then the job ends anyway
     stopGraceMs: num(env.RC_STOP_GRACE_MS, 20_000),             // on SIGTERM: time a running job gets to finish (plist ExitTimeOut 45 s)
     pruneEveryMs: num(env.RC_PRUNE_EVERY_MS, 60_000),
     workDirTtlMs: num(env.RC_WORKDIR_TTL_MS, 24 * 3600_000),

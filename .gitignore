@@ -8,3 +8,5 @@ node_modules/
 # test and scratch output
 reelcreator/test/out/
 tmp/
+
+.local-secrets/

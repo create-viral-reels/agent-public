@@ -184,7 +184,8 @@ export class Runner {
     const self = this;
     const sig = entry.abort.signal;
     const raceAbort = (p) => new Promise((resolve, reject) => {
-      if (sig.aborted) { reject(new Canceled()); return; }
+      // cancelled: the work's own late error (a file already deleted, a refused request) must not go unhandled
+      if (sig.aborted) { Promise.resolve(p).catch(() => {}); reject(new Canceled()); return; }
       const onAbort = () => reject(new Canceled());
       sig.addEventListener('abort', onAbort, { once: true });
       p.then((v) => { sig.removeEventListener('abort', onAbort); resolve(v); },
@@ -237,7 +238,7 @@ export class Runner {
   async execute(entry, fn) {
     const ctx = this.ctxFor(entry);
     try {
-      await fn(ctx);
+      await this.untilCanceled(entry, Promise.resolve().then(() => fn(ctx)));
       if (entry.abort.signal.aborted) throw new Canceled();
       this.flushProgress(entry);
       this.flushLog(entry);
@@ -255,6 +256,8 @@ export class Runner {
       if (e instanceof LeaseLostError) { this.handleLeaseLost(entry); return; }
       if (entry.canceled || e instanceof Canceled || (e instanceof JobError && e.type === 'canceled')) {
         this.postFail(entry.id, new JobError('canceled', 'Canceled.', { retryable: false }), 'canceled');
+        // the whole tree is gone (killChildren): the half-made files go too, nothing of a cancelled job is uploaded
+        if (entry.canceled) this.removeWorkDir(entry.id, entry.dir);
         return;
       }
       let err = e;
@@ -267,6 +270,27 @@ export class Runner {
       this.postFail(entry.id, err);
       if (err.type === 'auth' && this.refreshClaude) this.refreshClaude().catch(() => {});
     }
+  }
+
+  /**
+   * The handler's promise. A cancelled job (server job.cancel) ends at most t.cancelWaitMs (RC_CANCEL_WAIT_MS, 5 s) after the cancel,
+   * even when the handler waits on something that does not watch the abort signal: the slot is freed and the
+   * server hears "canceled". The handler's late steps, uploads and complete are refused (raceAbort, lease_lost).
+   */
+  untilCanceled(entry, p) {
+    p.catch(() => { /* a late failure after the cancel is not reported */ });
+    const sig = entry.abort.signal;
+    return new Promise((resolve, reject) => {
+      let timer = null;
+      const onAbort = () => {
+        if (!entry.canceled) return;
+        for (const c of entry.children) terminate(c, 2000);   // the process trees go now, not when the handler returns
+        timer = setTimeout(() => reject(new Canceled()), this.t.cancelWaitMs ?? 5000);
+      };
+      if (sig.aborted) onAbort(); else sig.addEventListener('abort', onAbort, { once: true });
+      const done = () => { clearTimeout(timer); sig.removeEventListener('abort', onAbort); };
+      p.then((v) => { done(); resolve(v); }, (e) => { done(); reject(e); });
+    });
   }
 
   postFail(id, err, status = 'failed') {

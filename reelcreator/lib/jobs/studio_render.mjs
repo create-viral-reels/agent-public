@@ -721,6 +721,40 @@ export async function sceneScan(ctx, ws, out, log) {
   }
 }
 
+/**
+ * The region marks of an edit on the saved project (engine `studio marks`): the frame at each mark's time with the
+ * marks drawn on it (copied to <ws>/edit/marks/) and the elements under each mark. {frames: [{scene, t, rel}],
+ * elements} or null (an older engine or a failure: the prompt then has the server's pictures and the positions).
+ */
+export async function marksScan(ctx, ws, proj, marks, log) {
+  if (!fs.existsSync(path.join(studioDir(ctx.P), 'tools', 'marks.mjs'))) return null;
+  const file = path.join(ws, 'edit', 'marks.json');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify({ marks }), { mode: 0o600 });
+  try {
+    const r = await studio(ctx, ws, ['marks', NAME, '--marks', file, '--out', 'build/marks', '--json'], { timeoutMs: 5 * 60_000, label: 'marks' });
+    let j = null;
+    try { j = JSON.parse(String(r.stdout || '').trim().split('\n').filter((l) => l.startsWith('{')).pop() || 'null'); } catch { j = null; }
+    if (!j || !Array.isArray(j.frames)) return null;
+    const out = { frames: [], elements: j.elements && typeof j.elements === 'object' ? j.elements : {} };
+    fs.mkdirSync(path.join(ws, 'edit', 'marks'), { recursive: true });
+    for (const f of j.frames) {
+      const src = path.resolve(proj, String(f.image || ''));
+      if (!src.startsWith(path.resolve(proj) + path.sep) || !fs.existsSync(src)) continue;
+      const name = path.basename(src);
+      fs.copyFileSync(src, path.join(ws, 'edit', 'marks', name));
+      out.frames.push({ scene: f.scene, t: f.t, rel: `edit/marks/${name}` });
+    }
+    fs.rmSync(path.join(proj, 'build', 'marks'), { recursive: true, force: true });
+    log('info', `Marks: ${marks.length} mark(s) on ${out.frames.length} frame(s), ${Object.values(out.elements).reduce((n, l) => n + (Array.isArray(l) ? l.length : 0), 0)} element(s) found`);
+    return out;
+  } catch (e) {
+    if (e.type === 'canceled') throw e;
+    log('warn', `Marks: ${e.message}`);
+    return null;
+  }
+}
+
 /** After the export: the frame strip (strip-NN.jpg) and the saved project (project.tgz) in the job folder. */
 export async function saveForEdit(ctx, ws, proj, dir, log) {
   const res = { files: [], strip: null };
@@ -768,6 +802,7 @@ export async function runSceneEdit(ctx, ws, proj, { a, d, edit, kit, mods, key, 
   let voiced = fs.existsSync(path.join(proj, 'build', 'words.json'));
   ctx.progress('compose', 'Looking at the scenes', 6);
   const before = await sceneScan(ctx, ws, 'build/before', log);
+  if (edit.marks.length) inputs.marksProbe = await marksScan(ctx, ws, proj, edit.marks, log);   // region marks: the exact frames + the elements
   const sceneList = before ? before.scenes.map((s) => ({ n: s.n, id: s.id, t0: s.t0, t1: s.t1, text: s.text })) : edit.scenes;
   const picks = edit.scenes.map((s) => s.n);
   const spec = { preset: 'studio_edit', model: a.model, animation: a.style === 'cvr-animation', system: STUDIO_SYSTEM, timeoutSec: studioTimeoutSec(a.lenSec),
