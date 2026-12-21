@@ -6,6 +6,7 @@ import { runProcess, wrapperEnv, isExecutable } from './env.mjs';
 import { mask } from './mask.mjs';
 import { ClaudeLog } from './claudelog.mjs';
 import { aiChoice, runMinimax } from './minimax.mjs';
+import { STUDIO_3D_ENABLED } from './flags.mjs';
 
 export const MODELS = ['opus', 'sonnet', 'haiku'];
 export const PRESETS = ['ask', 'inspire', 'research', 'repair', 'studio', 'template'];
@@ -79,8 +80,11 @@ export function editRule(jobDir, rel) {
   return `Edit(/${root}/${rel}/**)`;
 }
 
-/** Exact argv after the cvr-claude path (contract §7.1). */
-export function buildArgs(spec, { jobDir } = {}) {
+/** The film subcommands a studio Claude run may use (only with STUDIO_3D_ENABLED). Never `film stop`: only the user answers. */
+export const FILM_ALLOWED = ['new', 'check', 'preview', 'stage', 'kits'];
+
+/** Exact argv after the cvr-claude path (contract §7.1). threeD: the 3D switch (tests pass it; default the flag). */
+export function buildArgs(spec, { jobDir, threeD = STUDIO_3D_ENABLED } = {}) {
   const a = ['--here', '-p', '--model', spec.model, '--no-session-persistence', '--strict-mcp-config'];
   switch (spec.preset) {
     case 'ask':
@@ -108,12 +112,25 @@ export function buildArgs(spec, { jobDir } = {}) {
       // and only the studio commands that look at a reel (stills, check); render, mix and export stay with the agent.
       // A Blender template (3d-story) also needs `blender render` (shot previews and draft shots) and `blender check`;
       // the HD shot renders stay with the agent. Note: a shot script is Python that Blender runs unsandboxed.
+      // `blender check` covers `blender check --cam` (the camera speed check). `blender kits` (read only) and `blender stage` (the next approval-stop stage; the agent shows its stills to the
+      // user). Never `blender stop` / `film stop`: only the user answers a stop (the agent runs it with the answer).
+      // CVR Animation (cvr-animation) needs `animation new|check|stills|render|faces|stage` (the take into the
+      // project's footage/; faces: the Brand kit host's faces; stage: the story world of a topic, read only).
+      // Not `animation brief` (its --out writes any path) or `animation html`. `film` only with STUDIO_3D_ENABLED:
+      // CVR Film (cvr-film) needs `film new` (film/ from the template, inside the project), `film check` (the build and
+      // the camera check, renders nothing), `film preview` (half-size stills into film/check/preview), `film kits`
+      // (read only) and `film stage`. Never `film stop`. film.py is Python that Blender runs unsandboxed, like a shot script.
       a.push(...STREAM, '--setting-sources', '', '--append-system-prompt', spec.system,
         '--tools', 'Read,Write,Edit,Glob,Grep,Bash',
         '--allowedTools', 'Read', 'Glob', 'Grep', editRule(jobDir, 'videos'),
         'Bash(node studio/tools/studio.mjs stills:*)', 'Bash(node studio/tools/studio.mjs check:*)',
         'Bash(node studio/tools/studio.mjs styles:*)',
-        'Bash(node studio/tools/studio.mjs blender render:*)', 'Bash(node studio/tools/studio.mjs blender check:*)', ...NO_WEB);
+        'Bash(node studio/tools/studio.mjs blender render:*)', 'Bash(node studio/tools/studio.mjs blender check:*)',
+        'Bash(node studio/tools/studio.mjs blender stage:*)', 'Bash(node studio/tools/studio.mjs blender kits:*)',
+        'Bash(node studio/tools/studio.mjs animation new:*)', 'Bash(node studio/tools/studio.mjs animation check:*)',
+        'Bash(node studio/tools/studio.mjs animation stills:*)', 'Bash(node studio/tools/studio.mjs animation render:*)',
+        'Bash(node studio/tools/studio.mjs animation faces:*)', 'Bash(node studio/tools/studio.mjs animation stage:*)',
+        ...(threeD ? FILM_ALLOWED.map((c) => `Bash(node studio/tools/studio.mjs film ${c}:*)`) : []), ...NO_WEB);
       break;
     case 'template':   // a new CVR Studio template (lib/jobs/template_create.mjs): cwd = the job folder. Read anywhere
       // (frames/, the 52 templates in styles/, guide/, the engine in studio/), write only the new style folder ./out/<id>/,

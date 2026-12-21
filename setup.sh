@@ -10,7 +10,8 @@
 # Usage:
 #   setup.sh install [--engine-dir <path> | --engine-url <url> --engine-sha256 <hex>] [--with-3d]
 #                                              idempotent; safe to run again. --with-3d (off by default): also the
-#                                              engine's Blender HD 3D kit for 3d-story (about 1 GB of free downloads)
+#                                              engine's Blender HD 3D kit (the latest Blender 5) for 3d-story and
+#                                              cvr-film (about 1 GB of free downloads)
 #   setup.sh status
 #   setup.sh claude <args…>                    run the isolated Claude (same as ROOT/bin/cvr-claude)
 #   setup.sh reel <args…>                      run the reel engine CLI (same as ROOT/bin/cvr-reel)
@@ -1002,11 +1003,13 @@ restart_rc_if_loaded() {
   fi
 }
 
-# Blender HD 3D (optional; the CVR Studio template 3d-story, lib/jobs/studio_render.mjs). The engine's own
-# `studio blender setup --yes` installs Blender 4.5 LTS, the MPFB add-on, the MakeHuman CC0 people packs and the
-# Poly Haven CC0 textures (about 1 GB of downloads, 1.3 GB on disk) in its per-user folders:
+# Blender HD 3D (optional; the CVR Studio templates 3d-story and cvr-film, lib/jobs/studio_render.mjs). The engine's
+# own `studio blender setup --yes` installs the latest Blender 5 (the newest stable 5.x of download.blender.org,
+# its .sha256 checked; the same gate as tools/blender.mjs and the agent: Blender 5.0 or newer), the MPFB add-on, the
+# MakeHuman CC0 people packs and the Poly Haven CC0 textures (about 1 GB of downloads, 1.3 GB on disk) in its
+# per-user folders. This script never downloads Blender itself:
 #   ~/Library/Application Support/CVR Studio   (Blender.app, blender-assets; shared with the user's own engine copies)
-#   ~/Library/Application Support/Blender/4.5  (MPFB and its people packs: where Blender keeps add-ons on macOS)
+#   ~/Library/Application Support/Blender/<5.x>  (MPFB and its people packs: where Blender keeps add-ons on macOS)
 # A job finds them there (the agent's jobs see the same HOME). Not under ROOT: uninstall leaves them.
 # The engine's small settings file (blender.json: GPU, speed) goes to ROOT/state/studio-3d/.studio.
 studio_3d() {
@@ -1014,7 +1017,13 @@ studio_3d() {
   iso env STUDIO_WORKSPACE="$STATE/studio-3d" "$NODE_DIR/bin/node" "$ENGINE/studio/tools/studio.mjs" "$@"
 }
 
+# No 3D on Intel Macs: Blender 5 has no Intel Mac build. The real CPU counts (a shell under Rosetta on Apple Silicon
+# still has hw.optional.arm64 = 1). The agent uses the same test (lib/jobs/studio_render.mjs appleSilicon).
+apple_silicon() { [ "$(/usr/sbin/sysctl -n hw.optional.arm64 2>/dev/null || echo 0)" = "1" ]; }
+NO_3D_INTEL="3D styles need a Mac with Apple Silicon (M1 or newer). All 2D styles work on this Mac."
+
 install_3d() {
+  if ! apple_silicon; then info "Blender HD 3D skipped: $NO_3D_INTEL"; return 0; fi
   [ -f "$ENGINE/studio/tools/blender.mjs" ] || die "the engine has no CVR Studio Blender tools ($ENGINE/studio/tools/blender.mjs)"
   info "studio blender setup --yes (10-40 minutes the first time, mostly download time; run install --with-3d again to continue)"
   studio_3d blender setup --yes || die "the Blender HD 3D setup failed; run: $0 install --with-3d"
@@ -1097,7 +1106,9 @@ cmd_status() {
   else
     info "hyperframes: not installed (run: $0 hyperframes-install)"
   fi
-  if [ -f "$ENGINE/studio/tools/blender.mjs" ] && [ -x "$NODE_DIR/bin/node" ]; then
+  if ! apple_silicon; then
+    info "3D (Blender): $NO_3D_INTEL"
+  elif [ -f "$ENGINE/studio/tools/blender.mjs" ] && [ -x "$NODE_DIR/bin/node" ]; then
     v="$(studio_3d blender doctor 2>/dev/null | head -1 || true)"
     case "$v" in
       *✓*) info "3D (Blender, 3d-story): ${v#*✓ }" ;;

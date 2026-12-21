@@ -94,6 +94,10 @@ test('studioPrompt: template files, project folder, handle, timing, no vendor na
   assert.doesNotMatch(plain, /End card|@/);
   assert.match(plain, /about 30 seconds/);
   assert.doesNotMatch(STUDIO_SYSTEM, OLD_VENDOR);
+  assert.doesNotMatch(plain, /studio\.mjs animation/);
+  const anim = studioPrompt(studioArgs({ style: 'cvr-animation' }), { voiced: false });
+  for (const sub of ['new', 'check', 'stills', 'render']) assert.match(anim, new RegExp(`studio\\.mjs animation ${sub} videos/reel`));
+  assert.doesNotMatch(anim, /studio\.mjs film/);
 });
 
 test("claude preset 'studio': timeout default 1800, cap 3600, file and command limits, no web", () => {
@@ -109,6 +113,8 @@ test("claude preset 'studio': timeout default 1800, cap 3600, file and command l
   const allowed = args.slice(at + 1, args.findIndex((x, i) => i > at && x.startsWith('--')) >>> 0);
   assert.ok(allowed.includes(`Edit(/${fs.existsSync('/tmp/ws') ? fs.realpathSync('/tmp/ws') : '/tmp/ws'}/videos/**)`));
   assert.ok(allowed.some((x) => x === 'Bash(node studio/tools/studio.mjs stills:*)'));
+  for (const sub of ['new', 'check', 'stills', 'render']) assert.ok(allowed.includes(`Bash(node studio/tools/studio.mjs animation ${sub}:*)`), `animation ${sub}`);
+  assert.ok(!allowed.some((x) => /animation (brief|html)|animation:\*|studio\.mjs film/.test(x)), 'no animation brief/html, no film');
   assert.ok(!allowed.some((x) => /^Bash\((?!node studio\/tools\/studio\.mjs )/.test(x)), 'only studio commands in Bash rules');
   assert.ok(!allowed.some((x) => /^(Write|Edit)\((?!\/\/.*\/videos\/\*\*\))/.test(x)), 'Edit only in videos/');
   const tools = args[args.indexOf('--tools') + 1];

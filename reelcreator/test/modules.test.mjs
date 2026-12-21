@@ -7,7 +7,7 @@ import path from 'node:path';
 import {
   loadRegistry, cleanModules, resolveModules, buildModulesMd, writeModulesMd, filterKit, applyReelSwitches,
   runChecks, CHECKS, neededCharacters, specWithModules, FALLBACK, legacyVisualKeys, settingsLines, logoBox,
-  applyPencilHandToReel, pencilSettings,
+  applyPencilHandToReel, pencilSettings, FALLBACK_CORE, CORE_IDS, isOn, isOff, templateMusicDb,
 } from '../lib/jobs/modules.mjs';
 import { cleanKit, kitPrompt, applyLogoToReel } from '../lib/jobs/kit.mjs';
 import { studioArgs, studioPrompt } from '../lib/jobs/studio_render.mjs';
@@ -21,11 +21,14 @@ function engine({ registry = true, guides = true } = {}) {
   const g = path.join(dir, 'studio', 'guides', 'modules');
   fs.mkdirSync(g, { recursive: true });
   if (registry) {
-    fs.writeFileSync(path.join(dir, 'studio', 'modules.json'), JSON.stringify({ v: 1, modules: FALLBACK.map((m) => ({ ...m, description: `About ${m.id}.` })) }));
+    const core = [{ id: 'captions', name: 'Captions', settings: [] },
+      { id: 'music', name: 'Music', default: { settings: { mood: 'auto', level: 'normal' } }, settings: [{ key: 'mood', options: ['auto', 'lofi', 'luxe', 'cinematic'] }, { key: 'level', options: ['soft', 'normal', 'loud'] }] },
+      { id: 'sound_effects', name: 'Sound effects', default: { settings: { level: 'normal' } }, settings: [{ key: 'level', options: ['soft', 'normal', 'loud'] }] }];
+    fs.writeFileSync(path.join(dir, 'studio', 'modules.json'), JSON.stringify({ v: 1, modules: FALLBACK.map((m) => ({ ...m, description: `About ${m.id}.` })), core }));
   }
   if (guides) {
     fs.writeFileSync(path.join(g, 'base.md'), '## Base rules (every reel)\n- Use only these modules.');
-    for (const m of FALLBACK) fs.writeFileSync(path.join(g, `${m.id}.md`), `## ${m.name} (module \`${m.id}\`)\nHow CVR Studio makes ${m.id}.`);
+    for (const m of [...FALLBACK, ...FALLBACK_CORE]) fs.writeFileSync(path.join(g, `${m.id}.md`), `## ${m.name} (module \`${m.id}\`)\nHow CVR Studio makes ${m.id}.`);
   }
   return dir;
 }
@@ -45,13 +48,16 @@ test('registry: engine modules.json, else the fallback list; legacy visual keys 
   try {
     const reg = loadRegistry(dir);
     assert.equal(reg.source, 'engine');
-    assert.equal(reg.modules.length, 19);
+    assert.equal(reg.modules.length, 16);
+    assert.deepEqual(reg.core.map((c) => c.id), ['captions', 'music', 'sound_effects']);
+    assert.deepEqual(reg.core.find((c) => c.id === 'music').defaults, { mood: 'auto', level: 'normal' });
     assert.deepEqual(new Set(legacyVisualKeys(reg)), new Set(['props', 'backgrounds', 'textOnly', 'clips', 'charts', 'chat', 'map', 'effects']));
     assert.equal(reg.modules.find((m) => m.id === 'characters').check, 'presence');
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   const fb = loadRegistry('/nope/never');
   assert.equal(fb.source, 'fallback');
-  assert.equal(fb.modules.length, 19);
+  assert.equal(fb.modules.length, 16);
+  assert.deepEqual(fb.core.map((c) => c.id), CORE_IDS);
   assert.deepEqual(cleanVisuals({ charts: true, textOnly: false, music: true }), { charts: true, textOnly: false });
 });
 
@@ -76,8 +82,12 @@ test('MODULES.md: base rules, only the ON sections with settings and items, one 
     assert.match(md, /End card text: Comment GUIDE and I send you the free PDF/);
     assert.doesNotMatch(md, /How CVR Studio makes characters/);
     const last = md.trim().split('\n').pop();
-    assert.match(last, /^Do NOT use: Story characters \(`characters`\), .*Sound effects \(`sound_effects`\)\.$/);
-    assert.doesNotMatch(last, /Charts and numbers/);
+    assert.match(last, /^Do NOT use: Story characters \(`characters`\), .*My clips \(`my_clips`\)\.$/);
+    assert.doesNotMatch(last, /Charts and numbers|Captions|Music|Sound effects/);
+    // the core parts: one section, with their settings, never in "Do NOT use"
+    assert.match(md, /# Always in every reel\n\nThese parts are in every reel\. They cannot be turned off\./);
+    for (const id of CORE_IDS) assert.match(md, new RegExp(`How CVR Studio makes ${id}\\.`));
+    assert.match(md, /Settings for this reel: mood the template mood, volume normal\./);
     assert.equal(md.match(/Do NOT use/g).length, 1);
     assert.doesNotMatch(md, OLD_VENDOR);
     // written into the project folder
@@ -144,13 +154,14 @@ test('modules mode: OFF modules leave the kit, the prompt and reel.json; the AI 
     const pc = kitPrompt(onlyChars, 'aurora-glass', { modules: true });
     assert.match(pc, /the characters module is on/);
     assert.doesNotMatch(pc, /REQUIRED/);
-    // reel.json: captions on, music and sound effects off
+    // reel.json: the lease has no music or sound effects entry, yet they stay on (core parts); default settings: no change
     const proj = path.join(dir, 'proj');
     fs.mkdirSync(proj);
     fs.writeFileSync(path.join(proj, 'reel.json'), JSON.stringify({ captions: { mode: 'karaoke' }, music: { mood: 'calm' } }));
-    assert.deepEqual(applyReelSwitches(proj, mods), ['music', 'sound_effects']);
+    assert.deepEqual(applyReelSwitches(proj, mods), []);
     const reel = JSON.parse(fs.readFileSync(path.join(proj, 'reel.json'), 'utf8'));
-    assert.deepEqual([reel.captions.mode, reel.music.off, reel.sfxGain], ['karaoke', true, 0]);
+    assert.deepEqual([reel.captions.mode, reel.music.off, reel.sfxGain, reel.music.mood], ['karaoke', undefined, undefined, 'calm']);
+    assert.ok(isOn(mods, 'music') && isOn(mods, 'sound_effects') && !isOff(mods, 'captions'));
     assert.deepEqual(applyReelSwitches(proj, resolveModules({}, reg)), []);   // legacy: untouched
     // the studio prompt
     const a = studioArgs({ style: 'aurora-glass' });
@@ -300,4 +311,99 @@ test('pencil_hand: reel.json pencilHand from the lease (drawn, photo, fallback),
     assert.equal(applyPencilHandToReel(dir, resolveModules({}, reg), kit), null);
     assert.equal(read().pencilHand, undefined);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('core parts: always on, mood and level into reel.json from our own library, a user track stays', () => {
+  const dir = engine();
+  try {
+    const reg = loadRegistry(dir);
+    const proj = path.join(dir, 'proj');
+    fs.mkdirSync(proj);
+    const write = (o) => fs.writeFileSync(path.join(proj, 'reel.json'), JSON.stringify(o));
+    const read = () => JSON.parse(fs.readFileSync(path.join(proj, 'reel.json'), 'utf8'));
+    // a lease WITHOUT core entries (an older server, or an empty list): the parts stay on, an old "off" goes
+    const bare = resolveModules({ modules: [] }, reg);
+    assert.deepEqual(bare.core.map((c) => c.id), CORE_IDS);
+    assert.ok(CORE_IDS.every((id) => isOn(bare, id) && !isOff(bare, id)));
+    write({ music: { mood: 'lofi', off: true }, sfxGain: 0 });
+    assert.deepEqual(applyReelSwitches(proj, bare), ['music.on', 'sound_effects.on']);
+    assert.deepEqual(read(), { music: { mood: 'lofi' } });
+    // the server's core entries: mood luxe, music soft, sound effects loud
+    const d = { modules: [{ id: 'charts' }, { id: 'captions', settings: {}, core: true },
+      { id: 'music', settings: { mood: 'luxe', level: 'soft' }, core: true }, { id: 'sound_effects', settings: { level: 'loud' }, core: true }] };
+    const mods = resolveModules(d, reg);
+    assert.deepEqual(mods.on.map((m) => m.id), ['charts']);
+    assert.ok(!mods.off.some((m) => CORE_IDS.includes(m.id)));
+    const style = { audio: { music: { mood: 'warm-pulse', gainDb: -20 } } };
+    write({ music: { mood: 'warm-pulse' } });
+    assert.deepEqual(applyReelSwitches(proj, mods, { style, voiced: true }), ['music.mood', 'music.level', 'sound_effects.level']);
+    assert.deepEqual(read(), { music: { mood: 'luxe', gainDb: -24 }, sfxGain: 0.8 });
+    // no voice: the template's louder no-voice gain is the base; loud = +3 dB
+    const loud = resolveModules({ modules: [{ id: 'music', settings: { level: 'loud' }, core: true }] }, reg);
+    write({ music: { mood: 'warm-pulse' } });
+    applyReelSwitches(proj, loud, { style, voiced: false });
+    assert.equal(read().music.gainDb, -9);
+    assert.equal(templateMusicDb({}, true), -18);
+    assert.equal(templateMusicDb({ audio: { music: { gainDb: -16, gainDbNoVoice: -6 } } }, false), -6);
+    // the reel's own mood wins over the core mood; "auto" keeps the template's; a user's track stays
+    write({ music: { mood: 'warm-pulse' } });
+    applyReelSwitches(proj, mods, { mood: 'cinematic', style });
+    assert.equal(read().music.mood, 'cinematic');
+    write({ music: { mood: 'warm-pulse', file: 'assets/my-track.mp3' } });
+    applyReelSwitches(proj, mods, { style });
+    assert.deepEqual(read().music, { mood: 'warm-pulse', file: 'assets/my-track.mp3', gainDb: -24 });
+    const auto = resolveModules({ modules: [{ id: 'music', settings: { mood: 'auto' }, core: true }] }, reg);
+    write({ music: { mood: 'warm-pulse' } });
+    assert.deepEqual(applyReelSwitches(proj, auto), []);
+    // a mood outside our library (a paid service, a typo) is ignored: the template's mood stays
+    const bad = resolveModules({ modules: [{ id: 'music', settings: { mood: 'paid-api', level: 'max' }, core: true }] }, reg);
+    assert.deepEqual(bad.core.find((c) => c.id === 'music').settings, { mood: 'auto', level: 'normal' });
+    assert.deepEqual(applyReelSwitches(proj, bad, { mood: 'nope' }), []);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('core parts: an older engine that lists them as modules moves them to core', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rc-mod-'));
+  try {
+    fs.mkdirSync(path.join(dir, 'studio'), { recursive: true });
+    const old = [...FALLBACK, ...CORE_IDS.map((id) => ({ id, name: id }))];
+    fs.writeFileSync(path.join(dir, 'studio', 'modules.json'), JSON.stringify({ v: 1, modules: old }));
+    const reg = loadRegistry(dir);
+    assert.equal(reg.modules.length, 16);
+    assert.deepEqual(reg.core.map((c) => c.id), CORE_IDS);
+    assert.deepEqual(reg.core.find((c) => c.id === 'sound_effects').defaults, { level: 'normal' });
+    const md = buildModulesMd(resolveModules({ modules: [{ id: 'charts' }] }, reg), { guidesDir: path.join(dir, 'studio', 'guides'), reg });
+    assert.doesNotMatch(md.trim().split('\n').pop(), /captions|music|sound_effects/);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('no voice-over: no word captions and no script words on screen; the template text carries the message', () => {
+  const a = studioArgs({ style: 'aurora-glass' });
+  const silent = studioPrompt(a, { voiced: false, modules: true });
+  assert.match(silent, /There are no word captions, and the script's words do not show on screen in place of captions/);
+  assert.match(silent, /the template's own on-screen text .* carries the message\. Music and sound effects stay on\./);
+  assert.doesNotMatch(silent, /show the script's words on screen|style captions stay off/);
+  assert.doesNotMatch(studioPrompt(a, { voiced: true }), /no word captions/);
+});
+
+test('Blender: the studio needs Blender 5 or newer (4.x is not supported any more)', async () => {
+  const { bSupported, blenderStatus } = await import('../lib/jobs/studio_render.mjs');
+  assert.deepEqual(['4.2', '4.5', '4.5.3', '5.0', '5.1', '6.0', null, ''].map((v) => bSupported(v)), [false, false, false, true, true, true, false, false]);
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'rc-bl-'));
+  const app = (ver) => {
+    const a = path.join(home, 'Library', 'Application Support', 'CVR Studio', 'Blender.app', 'Contents');
+    fs.mkdirSync(path.join(a, 'MacOS'), { recursive: true });
+    fs.writeFileSync(path.join(a, 'MacOS', 'Blender'), '#!/bin/sh\n', { mode: 0o755 });
+    fs.writeFileSync(path.join(a, 'Info.plist'), `<key>CFBundleShortVersionString</key>\n<string>${ver}</string>`);
+  };
+  try {
+    app('5.0');
+    const r = blenderStatus({ home });
+    assert.equal(r.ver, '5.0');
+    assert.match(r.why, /^missing: MPFB/);   // the version passes; the kit is not there
+    app('4.5');
+    const o = blenderStatus({ home });
+    assert.equal(o.ok, false);
+    assert.ok(o.ver !== '4.5' || /is not 5\.0 or newer/.test(o.why), o.why);   // (a Blender 5 in /Applications may be found instead)
+  } finally { fs.rmSync(home, { recursive: true, force: true }); }
 });

@@ -8,14 +8,15 @@ import { AGENT_VERSION, SLOTS } from './config.mjs';
 import { runProcess, wrapperEnv, isExecutable } from './env.mjs';
 import { claudeVersion } from './claude.mjs';
 import { aiProviders } from './minimax.mjs';
-import { blenderStatus, STUDIO_3D_ENABLED } from './jobs/studio_render.mjs';
+import { blenderStatus, threeDSupported } from './jobs/studio_render.mjs';
 
 function sysctl(name) {
   try { return execFileSync('/usr/sbin/sysctl', ['-n', name], { encoding: 'utf8' }).trim(); } catch { return null; }
 }
 
-/** `blender3d()`: is Blender HD 3D usable (tests inject it; default: switched on and ready on this Mac). */
-export function engineInfo(P, { blender3d = () => STUDIO_3D_ENABLED && blenderStatus().ok } = {}) {
+/** `blender3d()`: is Blender HD 3D usable (tests inject it; default: switched on, an Apple Silicon Mac, Blender
+ *  ready). An Intel Mac never lists 3d-story or cvr-film (Blender 5 has no Intel Mac build). */
+export function engineInfo(P, { blender3d = () => threeDSupported() && blenderStatus().ok } = {}) {
   const cli = path.join(P.engineDir, 'cli.mjs');
   let version = null;
   try { version = JSON.parse(fs.readFileSync(path.join(P.engineDir, 'package.json'), 'utf8')).version || null; } catch { /* missing */ }

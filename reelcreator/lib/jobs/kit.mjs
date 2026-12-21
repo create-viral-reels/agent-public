@@ -42,6 +42,8 @@ export const NARRATOR_TEMPLATES = {
   'narrator-editorial': 'ne.narrator(s) (it reads "narrator" in reel.json, already set to HOST)',
   'blue-editorial': 'be.host(s) (it reads "narrator" in reel.json, already set to HOST)',
   'living-screencast': 'guide(s, {color: HOST.top}) (the mascot takes the host top colour)',
+  // CVR Animation: the agent draws the host's five expression faces for the take's speaker (`studio animation faces`)
+  'cvr-animation': 'the speaker of the take wears the host face: the agent already ran `animation faces` (cast[].faces in animation/production.json, keep them)',
 };
 
 const bad = (m) => new JobError('invalid_request', m, { retryable: false });

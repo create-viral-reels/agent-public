@@ -11,11 +11,13 @@ import * as studioRender from './studio_render.mjs';
 import { MAX_LEN_SEC, lenTimeoutMs } from './common.mjs';
 import { keepJobCopy } from '../library.mjs';
 import { makeReelFiles } from '../encode.mjs';
+import { coreAudioArgs } from './modules.mjs';
 
 const LANGS = { hinglish: 'hi', hi: 'hi', en: 'en' };
 const MAX_SCRIPT = 8000;
 // video.mp4 = the Instagram master, preview.mp4 = the small panel copy (lib/encode.mjs); both made from render.mp4
-export const OUTPUTS = [['video', 'video.mp4', 'video/mp4'], ['preview', 'preview.mp4', 'video/mp4'], ['cover', 'cover.jpg', 'image/jpeg'], ['srt', 'captions.srt', 'application/x-subrip']];
+export const OUTPUTS = [['video', 'video.mp4', 'video/mp4'], ['preview', 'preview.mp4', 'video/mp4'], ['cover', 'cover.jpg', 'image/jpeg'], ['srt', 'captions.srt', 'application/x-subrip'],
+  ['phone', 'phone.mp4', 'video/mp4']];   // phone: CVR Studio `export --phone` (only when the reel is over 30 MB)
 /** The engine's reel → the job dir: video → render.mp4 (encoded into video.mp4 + preview.mp4), cover, srt. */
 const ENGINE_OUT = [['video', 'render.mp4'], ['cover', 'cover.jpg'], ['srt', 'captions.srt']];
 const STAGE_TEXT = { new: 'Preparing scenes', voice: 'Recording the voice-over', render: 'Rendering', export: 'Exporting' };
@@ -59,6 +61,8 @@ export function makeArgs(d, { scriptFile, projDir, workers, overridesFile, logoF
     if (typeof d.music !== 'string' || !/^[a-z]{1,24}$/.test(d.music)) throw bad('unknown music mood');
     args.push('--music', d.music);
   }
+  // the core parts (data.modules): the music mood (when the reel has none) and level, the sound effects level
+  args.push(...coreAudioArgs(d));
   if (d.draft === true) args.push('--draft');
   if (workers) args.push('--workers', String(workers));
   args.push(...themeArgs(d.theme));
@@ -329,7 +333,8 @@ export async function finish(ctx, meta) {
     .map(([kind, name, contentType]) => ({ name, kind, path: path.join(dir, name), contentType }));
   await ctx.upload(files);
   await ctx.complete({ durationSec: m.durationSec, sizeBytes: m.sizeBytes, ...(m.previewBytes ? { previewBytes: m.previewBytes } : {}),
-    width: m.width, height: m.height, ...(m.check ? { check: m.check } : {}), ...(m.presenceCheck ? { presenceCheck: m.presenceCheck } : {}) });
+    width: m.width, height: m.height, ...(m.check ? { check: m.check } : {}), ...(m.presenceCheck ? { presenceCheck: m.presenceCheck } : {}),
+    ...(m.voice ? { voice: m.voice } : {}) });   // the voice cost and the draft voice (studio_render.voiceSummary)
   await keepJobCopy(ctx, files);   // the Mac's reel library (lib/library.mjs); never fails the job
   ctx.removeWorkDir();
 }

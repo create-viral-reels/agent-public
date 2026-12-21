@@ -13,16 +13,17 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { runProcess, wrapperEnv, isExecutable } from '../env.mjs';
 import { runClaude, JobError, addUsage } from '../claude.mjs';
 import { mask } from '../mask.mjs';
 import { cleanScript, cleanBrand, sanitizeTitle, finish, logoPlacement } from './render.mjs';
 import { makeReelFiles } from '../encode.mjs';
-import { MAX_LEN_SEC, lenTimeoutMs, lenTimeoutSec } from './common.mjs';
-import { cleanKit, fetchKit, applyHostToReel, applyLogoToReel, kitPrompt, BRAND_GUIDE, MAX_KIT_CLIPS_USED } from './kit.mjs';
+import { MAX_LEN_SEC, lenTimeoutMs, lenTimeoutSec, ServerFail } from './common.mjs';
+import { cleanKit, fetchKit, fetchKitFile, applyHostToReel, applyLogoToReel, kitPrompt, BRAND_GUIDE, MAX_KIT_CLIPS_USED } from './kit.mjs';
 import { cleanCustomStyle, ensureCustomStyle, CUSTOM_ID } from './custom_style.mjs';
 import { cleanVisuals, visualsPrompt, fromStudioScan } from './presence.mjs';
-import { loadRegistry, resolveModules, isOn, filterKit, writeModulesMd, applyReelSwitches, modulesPromptLine, legacyVisualKeys, runChecks, presenceCheck, applyPencilHandToReel } from './modules.mjs';
+import { loadRegistry, resolveModules, isOn, filterKit, writeModulesMd, applyReelSwitches, modulesPromptLine, legacyVisualKeys, runChecks, presenceCheck, applyPencilHandToReel, applyDialogueToReel } from './modules.mjs';
 
 const STYLE_ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const LANGS = { hinglish: 'hinglish', hi: 'hi', en: 'en' };
@@ -50,16 +51,32 @@ const B_PACKS = ['makehuman_system_assets', 'shoes01', 'faceunits01'];
 const B_TEX = ['blue_plaster_weathered', 'wood_table_worn', 'worn_planks', 'fabric_pattern_07', 'brown_leather', 'dry_ground_01', 'distressed_painted_planks', 'blue_metal_plate'];
 const B_HDRI = ['versveldpas'];
 const bver = (s) => (String(s).match(/\d+/g) || []).map(Number).reduce((a, n, i) => a + n / 1000 ** i, 0);
-const bSupported = (v) => !!v && bver(v) >= bver('4.2') && bver(v) < bver('5.0');
+export const bSupported = (v) => !!v && bver(v) >= bver('5.0');   // Blender 5 only (decision 2026-12-21, after the 3d-story test)
 const hasFiles = (dir, n) => { try { return fs.readdirSync(dir).filter((f) => !f.endsWith('.part')).length >= n; } catch { return false; } };
+
+// No 3D on Intel Macs (decision 2026-12-21): Blender 5 has no Intel Mac build. The real CPU counts, so an agent that
+// runs under Rosetta on Apple Silicon still has 3D (hw.optional.arm64 = 1); an Intel Mac has 0 or no such key.
+export const NO_3D_INTEL = '3D styles need a Mac with Apple Silicon (M1 or newer).';
+const sysctlN = (k) => { try { return execFileSync('/usr/sbin/sysctl', ['-n', k], { encoding: 'utf8', timeout: 5000 }).trim(); } catch { return null; } };
+let siliconMemo = null;
+/** Is this computer an Apple Silicon Mac (also when this process runs under Rosetta)? Tests pass {platform, arch, sysctl}. */
+export function appleSilicon({ platform = process.platform, arch = process.arch, sysctl = null } = {}) {
+  if (platform !== 'darwin') return false;
+  if (arch === 'arm64') return true;
+  if (!sysctl) { siliconMemo ??= sysctlN('hw.optional.arm64') === '1'; return siliconMemo; }
+  return sysctl('hw.optional.arm64') === '1';
+}
+/** 3D (Blender) templates are possible on this Mac: switched on and Apple Silicon. */
+export const threeDSupported = (o) => STUDIO_3D_ENABLED && appleSilicon(o);
 
 /** The engine's 3D folder as a job sees it (job processes get no CVR_STUDIO_DATA: always the default). */
 export const blenderDataRoot = (home = os.homedir()) => path.join(home, 'Library', 'Application Support', 'CVR Studio');
 
 /** Is Blender HD 3D ready for the engine on this Mac? { ok, exe, ver, why }. Never throws. */
-export function blenderStatus({ home = os.homedir() } = {}) {
+export function blenderStatus({ home = os.homedir(), cpu } = {}) {
+  if (!appleSilicon(cpu)) return { ok: false, why: NO_3D_INTEL, intel: true };
   const data = blenderDataRoot(home);
-  // the Blenders a job's engine can find (its PATH has no Blender): the managed 4.5 LTS first, then /Applications
+  // the Blenders a job's engine can find (its PATH has no Blender): the managed Blender 5 first, then /Applications
   let found = null;
   for (const app of [path.join(data, 'Blender.app'), '/Applications/Blender.app']) {
     const exe = path.join(app, 'Contents', 'MacOS', 'Blender');
@@ -70,7 +87,7 @@ export function blenderStatus({ home = os.homedir() } = {}) {
     found ??= { exe, ver };
   }
   if (!found) return { ok: false, why: 'Blender is not installed' };
-  if (!bSupported(found.ver)) return { ok: false, ...found, why: `Blender ${found.ver || '?'} is not 4.2-4.x` };
+  if (!bSupported(found.ver)) return { ok: false, ...found, why: `Blender ${found.ver || '?'} is not 5.0 or newer` };
   const portable = path.join(path.dirname(found.exe), 'portable');
   const base = fs.existsSync(portable) ? portable : path.join(home, 'Library', 'Application Support', 'Blender', found.ver);
   const miss = [];
@@ -87,8 +104,9 @@ export function blenderStatus({ home = os.homedir() } = {}) {
   return miss.length ? { ok: false, ...found, why: `missing: ${miss.join(', ')}` } : { ok: true, ...found, why: '' };
 }
 
-// 3d-story (Blender HD 3D): on. Set false to hide it everywhere (caps) and refuse its jobs.
-export const STUDIO_3D_ENABLED = false;
+// 3d-story and cvr-film (Blender HD 3D): lib/flags.mjs. False hides them everywhere (caps) and refuses their jobs.
+export { STUDIO_3D_ENABLED } from '../flags.mjs';
+import { STUDIO_3D_ENABLED } from '../flags.mjs';
 const needsBlender = (st) => !!(st && st.requires && st.requires.blender);
 // shots: Claude renders them fast (draft) to build the reel; the agent renders them again in HD before the final render
 const SHOT_NAME = /^[a-z0-9][a-z0-9-]{0,40}$/;
@@ -122,12 +140,255 @@ export function studioArgs(d) {
   return { style: d.style, lang: LANGS[lang], lenSec, voiceId, title: sanitizeTitle(d.title), brand: cleanBrand(d.brand), model, draft: d.draft === true, theme };
 }
 
+// ── Voice options (docs/STUDIO-FEATURES-PLAN.md, engine guides/voice.md) ───────────────────────────────────────────
+export const MODEL_SIZE = 'about 470 MB';   // the offline speech model (engine tools/lib/offline-stt.mjs SIZE)
+const REC_EXTS = ['mp3', 'm4a', 'wav', 'webm', 'aac', 'mp4', 'mov'];   // webm: a recording made in the browser
+
+/** Lease data.voiceOptions (Project settings → Voice) → {draftFree, offlineDownload} (false when absent). */
+export function cleanVoiceOptions(v) {
+  const o = v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+  return { draftFree: o.draftFree === true, offlineDownload: o.offlineDownload === true };
+}
+
+/** Lease data.voiceRecording {url, ext, lang?} (the user's own recording, a presigned GET of our storage) → checked, or null.
+ *  lang (en | hi): the language spoken in the recording (the panel's choice); absent: the reel's language. */
+export function cleanRecording(r) {
+  if (r == null) return null;
+  const bad = (m) => new JobError('invalid_request', `voiceRecording: ${m}`);
+  if (typeof r !== 'object' || Array.isArray(r)) throw bad('must be an object');
+  const ext = String(r.ext || '').toLowerCase().replace(/^\./, '');
+  if (!REC_EXTS.includes(ext)) throw bad(`ext must be one of ${REC_EXTS.join(', ')}`);
+  if (typeof r.url !== 'string' || !/^https?:\/\//.test(r.url)) throw bad('url is missing');
+  if (r.lang != null && !['en', 'hi'].includes(r.lang)) throw bad('lang must be en or hi');
+  return { url: r.url, ext, file: `take.${ext}`, ...(r.lang ? { lang: r.lang } : {}) };
+}
+
+/** Download the user's recording into <proj>/audio/take.<ext> (kit download rules: no redirect, size cap, retries). */
+export async function fetchRecording(recording, dir, { signal, fetchFile = fetchKitFile } = {}) {
+  try { return await fetchFile({ ...recording, kind: 'clip' }, dir, { signal }); }
+  catch (e) {
+    if (!(e instanceof JobError) || e.type === 'canceled') throw e;
+    const gone = e.type === 'not_found';
+    throw new JobError(e.type, gone ? 'Your voice recording is no longer available. Upload it again and make the reel again.'
+      : `Could not download your voice recording: ${e.message}`, { retryable: e.retryable });
+  }
+}
+
+/**
+ * How this reel gets its voice: {kind, args, env, draft} or null (no voice). Final reels always use ElevenLabs or the
+ * user's own recording; the free voice of the Mac only makes a draft (preview) when Project settings allow it.
+ *   system      a draft with "Free draft voice" on: voice --provider system (no key, no credits)
+ *   file        the user's recording: ElevenLabs speech-to-text with a key, else the local speech model
+ *               (--stt local, plus --allow-download only with "Allow offline speech model download")
+ *   elevenlabs  a voice id and a key: the usual paid voice
+ */
+export function voicePlan(a, { key = '', options = {}, recording = null, audioFile = null } = {}) {
+  const lang = ['--lang', a.lang === 'en' ? 'en' : 'hi'];
+  if (recording && audioFile) {
+    if (recording.lang) lang[1] = recording.lang;   // the language spoken in the recording
+    if (key) return { kind: 'file', args: ['voice', NAME, '--provider', 'file', '--audio', audioFile, ...lang], env: { ELEVENLABS_API_KEY: key }, draft: false };
+    return { kind: 'file', args: ['voice', NAME, '--provider', 'file', '--audio', audioFile, '--stt', 'local', ...lang, ...(options.offlineDownload ? ['--allow-download'] : [])], env: {}, draft: false, offline: true };
+  }
+  if (a.voiceId && a.draft && options.draftFree) return { kind: 'system', args: ['voice', NAME, '--provider', 'system', ...lang], env: {}, draft: true };
+  if (a.voiceId && key) return { kind: 'elevenlabs', args: ['voice', NAME], env: { ELEVENLABS_API_KEY: key }, draft: false };
+  return null;
+}
+
+/** The engine's "needs the speech model" stop → the panel's text (with the size and the setting to turn on). */
+export function offlineVoiceError(e) {
+  const m = String((e && e.message) || '');
+  if (/speech model/i.test(m) && /download|nothing was downloaded/i.test(m)) {
+    return new JobError('unavailable', `Offline word timing of your recording needs the speech model (${MODEL_SIZE}, one download on this Mac). Turn on "Allow offline speech model download (${MODEL_SIZE})" in Project settings, or connect ElevenLabs.`, { retryable: false });
+  }
+  if (/whisper/i.test(m)) return new JobError('unavailable', 'Offline word timing needs the free whisper.cpp program on this Mac (brew install whisper-cpp), or connect ElevenLabs.', { retryable: false });
+  return e;
+}
+
+/** build/credits.json (+ build/voice.json) → the job result's voice summary {credits, creditsLeft, draft, provider}, or null. */
+export function voiceSummary(proj, plan) {
+  const read = (f) => { try { return JSON.parse(fs.readFileSync(path.join(proj, 'build', f), 'utf8')); } catch { return null; } };
+  const c = read('credits.json'), v = read('voice.json');
+  const n = (x) => (Number.isFinite(x) && x >= 0 ? Math.round(x) : null);
+  const out = { credits: c && c.run ? n(c.run.credits) : null, creditsLeft: c ? n(c.credits_left) : null,
+    draft: !!((v && v.draft === true) || (plan && plan.draft)), provider: (v && ['elevenlabs', 'file', 'system'].includes(v.provider) ? v.provider : plan && plan.kind) || null };
+  return out.credits != null || out.creditsLeft != null || out.draft || out.provider ? out : null;
+}
+
+/** Lease data.styleSettings {key: choice id} → only the keys and choices of the template's style.json "settings". */
+export function cleanStyleSettings(v, st) {
+  const spec = st && st.settings && typeof st.settings === 'object' ? st.settings : {};
+  const out = {};
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return out;
+  for (const [k, x] of Object.entries(v)) {
+    const sp = spec[k];
+    if (!sp || !Array.isArray(sp.choices) || !sp.choices.some((c) => c && c.id === x)) continue;
+    out[k] = x;
+  }
+  return out;
+}
+
+/** The template settings into reel.json (cvr-animation "stage": `animation new` reads it). Returns the keys written. */
+export function applyStyleSettings(proj, settings) {
+  const keys = Object.keys(settings || {});
+  if (!keys.length) return [];
+  const rf = path.join(proj, 'reel.json'), reel = JSON.parse(fs.readFileSync(rf, 'utf8'));
+  for (const k of keys) reel[k] = settings[k];
+  fs.writeFileSync(rf, JSON.stringify(reel, null, 2) + '\n');
+  return keys;
+}
+
+/** out/export.json → the phone copy's path (export --phone made it: the reel is over 30 MB), or null. */
+export function phoneCopyPath(out) {
+  try {
+    const j = JSON.parse(fs.readFileSync(path.join(out, 'export.json'), 'utf8'));
+    if (!j || typeof j.phone !== 'string' || !/^[A-Za-z0-9._-]+-phone\.mp4$/.test(j.phone)) return null;
+    const f = path.join(out, j.phone);
+    return fs.existsSync(f) ? f : null;
+  } catch { return null; }
+}
+
+// ── Approval stops (3d-story, cvr-film; engine tools/stops.mjs) ──────────────────────────────────────────────────
+// The agent runs `<tool> stage reel --stops look,stills,draft`; at each stop (build/stops.json status "waiting") it
+// uploads the stills (kind frame) and sends step `stops_waiting`, then `stops_poll` every STOP_POLL_MS until the user
+// answers in the panel ("Continue" / "Change"). Continue: `stop reel continue`. Change: `stop reel change --note`, then
+// Claude changes the shots. Then `stage` again, up to the final render.
+export const STOPS = ['look', 'stills', 'draft'];
+export const STOP_POLL_MS = 10_000;
+const MAX_STOP_ROUNDS = 12;
+const MAX_STOP_STILLS = 12;
+
+/** Lease data.stops (list or "look,stills"; [] / "none" = no stops) → the stops in their fixed order. Default: all three. */
+export function cleanStops(v) {
+  if (v == null) return [...STOPS];
+  const list = Array.isArray(v) ? v : String(v).split(',');
+  const want = list.map((x) => String(x).trim().toLowerCase()).filter(Boolean);
+  return STOPS.filter((x) => want.includes(x));
+}
+
+/** <proj>/build/stops.json, or null. */
+export function readStops(proj) {
+  try { return JSON.parse(fs.readFileSync(path.join(proj, 'build', 'stops.json'), 'utf8')); } catch { return null; }
+}
+
+/** The stills of a waiting stop as upload entries (names stop-<stage>-<n>.jpg; only files inside the project). */
+export function stopStills(proj, st) {
+  const root = path.resolve(proj) + path.sep;
+  return (Array.isArray(st && st.stills) ? st.stills : []).slice(0, MAX_STOP_STILLS)
+    .map((rel) => path.resolve(proj, String(rel)))
+    .filter((f) => f.startsWith(root) && /\.jpe?g$/i.test(f) && fs.existsSync(f))
+    .map((f, i) => ({ name: `stop-${st.stage}-${i + 1}.jpg`, kind: 'frame', path: f, contentType: 'image/jpeg' }));
+}
+
+/** Send stops_waiting, then poll until the server sends the user's answer {answer: continue|change, note}. */
+export async function waitStopAnswer(ctx, data, { pollMs = STOP_POLL_MS } = {}) {
+  let step = 'stops_waiting';
+  for (;;) {
+    const reply = (await ctx.step(step, step === 'stops_waiting' ? data : { stage: data.stage })) || {};
+    if (reply.fail) throw new ServerFail(reply.fail);
+    const a = reply.stopAnswer;
+    if (a && (a.answer === 'continue' || a.answer === 'change')) return { answer: a.answer, note: typeof a.note === 'string' ? a.note.slice(0, 500) : '' };
+    step = 'stops_poll';
+    await (ctx.sleep ? ctx.sleep(pollMs) : new Promise((r) => setTimeout(r, pollMs)));
+  }
+}
+
+/** The request to Claude after "Change" at a stop. */
+export function stopChangePrompt(stage, note, tool) {
+  return [
+    `The user looked at the "${stage}" stills of this 3D reel and asked for a change:`,
+    `"${String(note || '').replace(/"/g, "'").slice(0, 500) || 'make it better'}"`,
+    `Change the shot scripts in videos/${NAME}/shots/ (or videos/${NAME}/film/ for CVR Film) to do this. Keep everything else.`,
+    tool === 'blender' ? `Preview a changed shot with: node studio/tools/studio.mjs blender render videos/${NAME} videos/${NAME}/shots/<name>.py --still 1.5   and LOOK at the frame.` : '',
+    tool === 'film' ? `Check the film with: node studio/tools/studio.mjs film check videos/${NAME} --cam   then preview it: node studio/tools/studio.mjs film preview videos/${NAME} --times <seconds>   and LOOK at each still (Bash timeout 600000 ms).` : '',
+    `Do not run the stage or stop commands, and do not render the reel: the agent runs the stage again after you.`,
+    'When done, reply with one line: DONE.',
+  ].filter(Boolean).join('\n');
+}
+
+/** Run the stages with approval stops until the final render. ops: {studio(args, opts), claude(prompt), log}. */
+export async function runStops(ctx, proj, tool, stops, ops) {
+  for (let round = 0; round < MAX_STOP_ROUNDS; round++) {
+    ctx.progress('shots', round ? 'Rendering the next 3D stage' : 'Rendering the first 3D stage', 30 + Math.min(25, round * 4));
+    await ops.studio([tool, 'stage', NAME, '--stops', stops.length ? stops.join(',') : 'none'], { timeoutMs: SHOT_TIMEOUT_MS * 4, label: `${tool} stage` });
+    const st = readStops(proj);
+    if (!st || st.status === 'done') return round;
+    if (st.status !== 'waiting') throw new JobError('internal', `The 3D stage "${st.stage}" stopped (${st.status}).`);
+    const files = stopStills(proj, st);
+    if (files.length) await ctx.upload(files);
+    ctx.progress('stops', `Waiting for your answer: the ${st.stage} stills`, 30 + Math.min(25, round * 4));
+    ops.log('info', `Approval stop "${st.stage}": ${files.length} still(s), waiting for the user`);
+    const ans = await waitStopAnswer(ctx, { stage: st.stage, stills: files.map((f) => f.name) });
+    ops.log('info', `Approval stop "${st.stage}": ${ans.answer}${ans.note ? ` (${ans.note.slice(0, 120)})` : ''}`);
+    if (ans.answer === 'continue') {
+      await ops.studio([tool, 'stop', NAME, 'continue'], { timeoutMs: 60_000, label: `${tool} stop` });
+    } else {
+      await ops.studio([tool, 'stop', NAME, 'change', '--note', ans.note || 'make it better'], { timeoutMs: 60_000, label: `${tool} stop` });
+      ctx.progress('compose', 'Claude is changing the shots', 30);
+      await ops.claude(stopChangePrompt(st.stage, ans.note, tool));
+    }
+  }
+  throw new JobError('internal', 'Too many approval rounds.');
+}
+
+// ── CVR Film (cvr-film; engine tools/film.mjs) ──────────────────────────────────────────────────────────────────
+// Before Claude: `film new reel` (film/film.py from the template with BEATS made from the voice, project.json with the
+// kit, light and look of reel.json). Claude edits film.py and previews it (film check / film preview). After Claude:
+// the stops look → stills → draft → final (`film stage`), or for a draft reel one final at draft settings. The final
+// stage puts the frames in footage/film/ (like a 3D Story shot); the usual render, mix and export then add the voice,
+// captions, music and sound effects.
+export const FILM_TIMEOUT_MS = 6 * 3600_000;
+
+/** `film new reel` before Claude. Never fatal: the prompt tells Claude how to make the folder itself. */
+export async function prepareFilm(ops) {
+  try {
+    await ops.studio(['film', 'new', NAME], { timeoutMs: 2 * 60_000, label: 'film new' });
+    ops.log('info', 'CVR Film: film/film.py from the template, with the beats of the voice');
+  } catch (e) { if (e.type === 'canceled') throw e; ops.log('warn', `CVR Film: ${e.message}`); }
+}
+
+/** footage/index.json "film" when its frames are on disk ({fps, frames, w, h, dur, ...}), else null. */
+export function filmFootage(proj) {
+  try {
+    const idx = JSON.parse(fs.readFileSync(path.join(proj, 'footage', 'index.json'), 'utf8'));
+    const f = idx && idx.film;
+    return f && Number.isInteger(f.frames) && f.frames > 0 && fs.existsSync(path.join(proj, 'footage', 'film', '00001.jpg')) ? f : null;
+  } catch { return null; }
+}
+
+/** Render the film after Claude: approval stops (or one draft final), then check that the footage "film" is there. */
+export async function renderFilm(ctx, proj, { draft = false, stops = [] }, ops) {
+  if (!fs.existsSync(path.join(proj, 'film', 'film.py'))) throw new JobError('bad_output', 'Claude did not write the 3D film (film/film.py).');
+  if (draft) {
+    ctx.progress('shots', 'Rendering the 3D film (draft)', 30);
+    await ops.studio(['film', 'stage', NAME, '--stops', 'none', '--quality', 'draft'], { timeoutMs: FILM_TIMEOUT_MS, label: 'film stage' });
+  } else {
+    await runStops(ctx, proj, 'film', stops, ops);
+  }
+  const f = filmFootage(proj);
+  if (!f) throw new JobError('internal', 'The 3D film was rendered, but its frames did not reach the reel.');
+  ops.log('info', `CVR Film: ${f.frames} frames (${f.dur} s, ${f.w}x${f.h}) in the reel's footage "film"`);
+  return f;
+}
+
 /** What Claude is asked to do. Everything it needs is in the workspace; the user is not there to answer. */
 export function studioPrompt(a, { voiced, blender = false, styleRel = null, kit = '', modules = false }) {
   const S = styleRel || `studio/styles/${a.style}`;
   const P = `videos/${NAME}`;
   const B = `node studio/tools/studio.mjs blender`;
-  const shots = !blender ? [] : [
+  const F = `node studio/tools/studio.mjs film`;
+  const film = a.style === 'cvr-film';
+  const filmLines = !blender || !film ? [] : [
+    '',
+    `This template is CVR Film, a 3D film made in Blender: Blender is installed and ready. Skip STYLE.md sections 1 and 3 (no doctor, voice, downloads or setup).`,
+    `- The agent already ran ${F} new ${P}: ${P}/film/ has film.py (from studio/film/templates/film_template.py, with BEATS made from the voice, so it renders as it is), project.json (kit, light and look from the template settings), SCRIPT.md and audio/words.json.`,
+    `- Read studio/film/references/script-writing.md, studio/film/references/camera.md and studio/film/references/characters.md. Fill ${P}/film/SCRIPT.md in short.`,
+    `- Edit ${P}/film/film.py: the BEATS (cue phrases are words of ${P}/build/word_index.txt, each shot 2.5-4 s), the character SPEC, the poses, the story props and the shots. Keep the kit, light and look in ${P}/film/project.json unless the script clearly needs another (edit that file to change them).`,
+    `- Run: ${F} check ${P} --cam   and fix every problem until it prints CAMCHECK ok.`,
+    `- Run: ${F} preview ${P} --times <2-4 film times in seconds>   and LOOK at each still it prints. Fix and look again, at most 3 rounds (give the Bash tool a timeout of 600000 ms).`,
+    `- Never render the film frames, and never run ${F} stage or ${F} stop. After you, the agent renders the look still, the shot stills and a draft for the user's approval, then the final film into the reel's footage "film" (${P}/footage/film/).`,
+    `- In the scenes, show the film full screen with cf.film(s, 'film') from 0 s (one scene; or {start: <film time at the scene start>} in each scene). The footage is not there yet, so the reel stills show a dark frame where the film goes: that is expected. Add the template's labels and pills on top.`,
+  ];
+  const shots = !blender || film ? filmLines : [
     '',
     `This template is HD 3D: Blender is installed and ready (skip STYLE.md step 0: no doctor, setup or bench). Copy the shot scripts in ${S}/demo/shots/.`,
     `- Write one shot script per shot: ${P}/shots/<name>.py (name: lowercase letters, digits, dashes). 2-3.5 s per shot, at most 8 shots.`,
@@ -136,7 +397,21 @@ export function studioPrompt(a, { voiced, blender = false, styleRel = null, kit 
     '  (one shot at a time, never in parallel or in the background; give the Bash tool a timeout of 600000 ms).',
     `- Write ${P}/shots/plan.json: [{"name": "<name>", "script": "shots/<name>.py", "seconds": <s>, "at": <start in the reel>}, ...].`,
     `  After you, the agent renders every shot in plan.json again in HD (${a.draft ? 'not this time: this reel is a draft' : 'about 10-60 minutes'}). Never render with --quality hd or ultra yourself.`,
-    `- ${B} check ${P}   reports dark or missing frames: fix the shot and render it again.`,
+    `- ${B} check ${P}   reports dark or missing frames: fix the shot and render it again. ${B} check ${P} --cam checks the camera speed.`,
+    `- ${B} kits   lists the place kits (street, forest ...) and what of each is on this Mac.`,
+    `- After you, the agent runs the approval stops (${B} stage ${P}): the user sees the stills and answers. Never run ${B} stop: only the user answers a stop.`,
+  ];
+  const A = `node studio/tools/studio.mjs animation`;
+  const take = a.style !== 'cvr-animation' ? [] : [
+    '',
+    `This template is CVR Animation: first make the take (${S}/STYLE.md steps 2-3), then write the scenes that use it.`,
+    `- The agent already ran ${A} new ${P} (the story world of the template setting "stage", else the one the topic picks) and, with a brand kit host, ${A} faces ${P} (the speaker wears the host face). Edit ${P}/animation/production.json; keep its stage and its cast faces.`,
+    `- Only when ${P}/animation/production.json is missing: ${A} new ${P} --stage <boulevard|workshop|harbor>. ${A} stage "<topic>" names the world that fits a topic.`,
+    `- ${A} faces ${P} --slot <cast id> gives another cast slot the host face.`,
+    `- ${A} check ${P}   and fix its errors.`,
+    `- ${A} stills ${P} <4-6 times in seconds>   and LOOK at the stills it prints. Fix and look again.`,
+    `- ${A} render ${P}   renders the take into ${P}/footage/take/ (give the Bash tool a timeout of 600000 ms).`,
+    `- Do not run ${A} brief or html: read studio/animation/references/ instead.`,
   ];
   return [
     `Make one finished reel with the CVR Studio engine, in the template "${a.style}". You work alone: nobody can answer questions, so decide and go.`,
@@ -152,12 +427,13 @@ export function studioPrompt(a, { voiced, blender = false, styleRel = null, kit 
     `The project is videos/${NAME}/. Its script is videos/${NAME}/script.txt (the user's words: keep their meaning, language and order).`,
     voiced
       ? `There is a voice-over: videos/${NAME}/build/word_index.txt is your timeline. Cue every beat on its word ('w:N', '"word"').`
-      : `There is no voice-over: time every beat in seconds, set "duration" in videos/${NAME}/reel.json to about ${a.lenSec} seconds, and show the script's words on screen (style captions stay off).`,
+      : `There is no voice-over: time every beat in seconds and set "duration" in videos/${NAME}/reel.json to about ${a.lenSec} seconds. There are no word captions, and the script's words do not show on screen in place of captions: the template's own on-screen text (its headlines, labels and text blocks, short and in the template's look) carries the message. Music and sound effects stay on.`,
     `Language: ${a.lang === 'hinglish' ? 'Hinglish (Hindi in Roman letters)' : a.lang === 'hi' ? 'Hindi' : 'English (India)'}. Length: about ${a.lenSec} s.`,
     a.brand && a.brand.handle ? `End card: show the handle @${a.brand.handle}${a.brand.cta ? ` and the call to action "${a.brand.cta}"` : ''}.` : '',
     a.title ? `Title of the reel: ${a.title}.` : '',
     '',
     ...shots,
+    ...take,
     ...(kit ? [kit, ''] : []),
     `Write videos/${NAME}/scenes/index.js (more files in videos/${NAME}/scenes/ are fine). Then:`,
     `- Run: node studio/tools/studio.mjs stills videos/${NAME} <6-10 times in seconds>   and LOOK at videos/${NAME}/stills/sheet.jpg.`,
@@ -219,12 +495,16 @@ export async function run(ctx) {
   if (!fs.existsSync(path.join(styleDirPath, 'style.json'))) throw new JobError('invalid_request', 'unknown style');
   const st = JSON.parse(fs.readFileSync(path.join(styleDirPath, 'style.json'), 'utf8'));
   const blender = needsBlender(st);
+  if (blender && !appleSilicon()) throw new JobError('unavailable', `${NO_3D_INTEL} Pick a 2D template.`, { retryable: false });
   if (blender && !STUDIO_3D_ENABLED) throw new JobError('unavailable', `The template "${st.name}" is not available yet. Pick another template.`);
   if (blender) {
     const b = blenderStatus();
     if (!b.ok) throw new JobError('unavailable', `The template "${st.name}" needs Blender HD 3D, which is not ready on this Mac (${b.why}). Run the agent setup with --with-3d, or pick another template.`);
   }
   const script = cleanScript(d.scriptText);
+  const voiceOpts = cleanVoiceOptions(d.voiceOptions);
+  const recording = cleanRecording(d.voiceRecording);
+  const styleSet = cleanStyleSettings(d.styleSettings, st);
 
   // the workspace
   const ws = path.join(dir, 'ws');
@@ -244,9 +524,10 @@ export async function run(ctx) {
   const proj = path.join(ws, 'videos', NAME);
   fs.writeFileSync(path.join(proj, 'script.txt'), script, { mode: 0o600 });
   fs.rmSync(path.join(proj, 'scenes', '01-hook.js'), { force: true });   // the engine's starter scene: Claude writes index.js
+  const setKeys = applyStyleSettings(proj, styleSet);   // the Templates page choice (cvr-animation "stage")
+  if (setKeys.length) log('info', `Template settings in reel.json: ${setKeys.map((k) => `${k} ${styleSet[k]}`).join(', ')}`);
   if (writeModulesMd(mods, proj, { engineDir: P.engineDir, reg })) {
-    const sw = applyReelSwitches(proj, mods);
-    log('info', `Modules on: ${mods.on.map((m) => m.id).join(', ') || 'none'}${sw.length ? ` (off in reel.json: ${sw.join(', ')})` : ''}`);
+    log('info', `Modules on: ${mods.on.map((m) => m.id).join(', ') || 'none'}; always: ${(mods.core || []).map((m) => m.id).join(', ')}`);
   }
 
   // the project kit: files into assets/kit/, the host look into reel.json, up to 3 clips as footage
@@ -272,17 +553,50 @@ export async function run(ctx) {
   // the pencil hand (module pencil_hand ON): the engine draws the hand, the paper and the graphite (reel.json pencilHand)
   const pencil = applyPencilHandToReel(proj, mods, kit);
   if (pencil) log('info', `Pencil hand: ${pencil.hand === 'drawn' ? 'drawn hand' : 'photo hand'}, ${pencil.paper} paper, ${pencil.speed}${pencil.flip ? ', left hand' : ''}`);
-  // voice (optional): the key goes to this one process only
+  // dialogue: the characters module's "voices" give each [Name] line of the script its own voice (reel.json voice.speakers)
+  const speakers = applyDialogueToReel(proj, mods);
+  if (speakers.length) log('info', `Dialogue voices: ${speakers.join(', ')}`);
+  // voice (optional): the key goes to this one process only. A draft may use the Mac's free voice (Project settings).
   const key = ctx.secrets.elevenKey || '';
-  let voiced = false;
-  if (a.voiceId && key) {
-    const rf = path.join(proj, 'reel.json'), reel = JSON.parse(fs.readFileSync(rf, 'utf8'));
-    reel.voice = { ...(reel.voice || {}), voice_id: a.voiceId };
-    fs.writeFileSync(rf, JSON.stringify(reel, null, 2) + '\n');
-    ctx.progress('voice', 'Recording the voice-over', 6);
-    await studio(ctx, ws, ['voice', NAME], { extra: { ELEVENLABS_API_KEY: key }, timeoutMs: lenTimeoutMs(10 * 60_000, a.lenSec), label: 'voice' });
+  let voiced = false, audioFile = null;
+  if (recording) {
+    ctx.progress('voice', 'Getting your recording', 5);
+    audioFile = await fetchRecording(recording, path.join(proj, 'audio'), { signal: ctx.signal });
+  }
+  const plan = voicePlan(a, { key, options: voiceOpts, recording, audioFile });
+  if (plan) {
+    if (a.voiceId && plan.kind !== 'file') {
+      const rf = path.join(proj, 'reel.json'), reel = JSON.parse(fs.readFileSync(rf, 'utf8'));
+      reel.voice = { ...(reel.voice || {}), voice_id: a.voiceId };
+      fs.writeFileSync(rf, JSON.stringify(reel, null, 2) + '\n');
+    }
+    ctx.progress('voice', plan.kind === 'system' ? 'Recording the draft voice of this Mac' : plan.kind === 'file' ? 'Timing your recording' : 'Recording the voice-over', 6);
+    try {
+      await studio(ctx, ws, plan.args, { extra: plan.env, timeoutMs: lenTimeoutMs(10 * 60_000, a.lenSec), label: 'voice' });
+    } catch (e) { throw plan.offline ? offlineVoiceError(e) : e; }
     voiced = fs.existsSync(path.join(proj, 'build', 'words.json'));
+    if (plan.draft) log('info', 'Draft voice: the free voice of this Mac (drafts only; the final reel uses ElevenLabs).');
   } else if (a.voiceId) log('warn', 'Voice requested but no ElevenLabs key on this Mac: the reel has music and on-screen text only.');
+  const voice = plan ? voiceSummary(proj, plan) : null;
+  if (voice && voice.credits != null) log('info', `Voice cost: ${voice.credits} ElevenLabs credits${voice.creditsLeft != null ? `, ${voice.creditsLeft} left` : ''}`);
+  // the core parts (captions, music, sound effects: always on): the music mood and level, the sound effects level.
+  // After the voice step: the music level is set from the template's gain with or without a voice.
+  const sw = applyReelSwitches(proj, mods, { mood: typeof d.music === 'string' ? d.music.toLowerCase() : null, style: st, voiced });
+  if (sw.length) log('info', `Core parts in reel.json: ${sw.join(', ')}`);
+  // CVR Animation: the take's starter (its story world from reel.json "stage", after the voice: "auto" reads the words),
+  // then the Brand kit host's faces for the speaker. Never fatal: Claude can make the take itself.
+  if (a.style === 'cvr-animation') {
+    try {
+      await studio(ctx, ws, ['animation', 'new', NAME], { timeoutMs: 2 * 60_000, label: 'animation new' });
+      if (kit && kit.host) {
+        applyHostToReel(proj, kit.host);   // reel.json "narrator": the look `animation faces` draws
+        await studio(ctx, ws, ['animation', 'faces', NAME], { timeoutMs: 5 * 60_000, label: 'animation faces' });
+        log('info', 'CVR Animation: the host faces for the speaker');
+      }
+    } catch (e) { if (e.type === 'canceled') throw e; log('warn', `CVR Animation: ${e.message}`); }
+  }
+  // CVR Film: the film folder (film.py from the template, with BEATS from the voice; kit, light, look from reel.json)
+  if (blender && a.style === 'cvr-film') await prepareFilm({ log, studio: (args, o) => studio(ctx, ws, args, o) });
 
   // Claude writes the scenes from the template, and looks at them
   ctx.progress('compose', 'Claude is building the scenes from the template', 10);
@@ -307,7 +621,23 @@ export async function run(ctx) {
   const presenceCheck = checks.characters && checks.characters.level ? checks.characters : null;   // the legacy field
 
   // 3D: every shot again in HD (Claude rendered drafts), then the polish check (logged, never fatal)
-  if (blender && !a.draft) {
+  const stops = blender && !a.draft ? cleanStops(d.stops) : [];
+  if (blender && a.style === 'cvr-film') {
+    // CVR Film: the approval stops (a draft reel: one final at draft settings), then the final frames as footage "film"
+    await renderFilm(ctx, proj, { draft: a.draft, stops }, {
+      log, studio: (args, o) => studio(ctx, ws, args, o),
+      claude: (prompt) => checkEnv(ctx, ws, proj, kit, { spec, claudeOpts, log }).fix(prompt),
+    });
+  } else if (blender && !a.draft && stops.length) {
+    // approval stops: the user sees the stills at each stop and answers in the panel ("Continue" / "Change")
+    if (!shotPlan(proj).length) throw new JobError('bad_output', 'Claude did not render the 3D shots of the reel.');
+    await runStops(ctx, proj, 'blender', stops, {
+      log, studio: (args, o) => studio(ctx, ws, args, o),
+      claude: (prompt) => checkEnv(ctx, ws, proj, kit, { spec, claudeOpts, log }).fix(prompt),
+    });
+    try { await studio(ctx, ws, ['blender', 'check', NAME], { timeoutMs: 10 * 60_000, label: 'blender check' }); }
+    catch (e) { if (e.type === 'canceled') throw e; log('warn', `3D check: ${e.message}`); }
+  } else if (blender && !a.draft) {
     const plan = shotPlan(proj);
     if (!plan.length) throw new JobError('bad_output', 'Claude did not render the 3D shots of the reel.');
     for (const [i, sh] of plan.entries()) {
@@ -324,7 +654,8 @@ export async function run(ctx) {
   const workers = ctx.t.renderWorkers ? ['--workers', String(ctx.t.renderWorkers)] : [];
   await studio(ctx, ws, ['render', NAME, ...(a.draft ? [] : ['--final']), ...workers], { timeoutMs: lenTimeoutMs(ctx.t.renderTimeoutMs, a.lenSec), label: 'render' });
   ctx.progress('export', 'Exporting', 92);
-  await studio(ctx, ws, ['export', NAME], { timeoutMs: lenTimeoutMs(10 * 60_000, a.lenSec), label: 'export' });
+  // --phone: a smaller phone copy when the reel is over 30 MB; --draft: a draft with the free voice of the Mac
+  await studio(ctx, ws, ['export', NAME, '--phone', ...(voice && voice.draft ? ['--draft'] : [])], { timeoutMs: lenTimeoutMs(10 * 60_000, a.lenSec), label: 'export' });
 
   const out = path.join(proj, 'out');
   const files = fs.existsSync(out) ? fs.readdirSync(out) : [];
@@ -335,12 +666,15 @@ export async function run(ctx) {
     const dst = path.join(dir, name); fs.rmSync(dst, { force: true });
     try { fs.linkSync(src[k], dst); } catch { fs.copyFileSync(src[k], dst); }
   }
+  const phone = phoneCopyPath(out);
+  if (phone) { const dst = path.join(dir, 'phone.mp4'); fs.rmSync(dst, { force: true }); try { fs.linkSync(phone, dst); } catch { fs.copyFileSync(phone, dst); } }
   if (!fs.existsSync(path.join(dir, 'render.mp4'))) throw new JobError('internal', 'The CVR Studio engine wrote no video file.');
   const enc = await makeReelFiles(ctx, path.join(dir, 'render.mp4'), dir);   // video.mp4 (Instagram) + preview.mp4 (panel)
   fs.rmSync(path.join(dir, 'render.mp4'), { force: true });
   const meta = { durationSec: await probeDuration(P, path.join(dir, 'video.mp4')), sizeBytes: enc.videoBytes,
     ...(enc.previewBytes ? { previewBytes: enc.previewBytes } : {}), width: 1080, height: 1920,
-    ...(presenceCheck ? { presenceCheck } : {}), ...(Object.keys(checks).length ? { checks } : {}) };
+    ...(presenceCheck ? { presenceCheck } : {}), ...(Object.keys(checks).length ? { checks } : {}),
+    ...(voice ? { voice } : {}), ...(phone ? { phoneBytes: fs.statSync(path.join(dir, 'phone.mp4')).size } : {}) };
   fs.writeFileSync(path.join(dir, 'result.json'), JSON.stringify(meta), { mode: 0o600 });
   log('result', `Rendered ${meta.durationSec != null ? `${meta.durationSec} s, ` : ''}${(meta.sizeBytes / 1048576).toFixed(1)} MB (${st.name})`);
   fs.rmSync(ws, { recursive: true, force: true });

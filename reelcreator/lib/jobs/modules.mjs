@@ -4,8 +4,13 @@
 // an older engine has none). Lease: data.modules = [{id, settings, items?}] for the ON modules only. When
 // data.modules is absent (an older server) the job keeps the legacy behaviour (data.kit.presence, data.visuals).
 //
+// Core parts (registry `core`, decision of 2026-12-21): captions, music and sound effects are in EVERY reel. They have
+// no switch, only settings (music mood + level, sound effects level). The server sends them in data.modules with
+// core: true; a lease without them (an older server) still keeps them on. They are never in "Do NOT use".
+//
 // One builder writes MODULES.md into the job project folder: the base rules + the guide section of each ON module
-// (<engine>/studio/guides/modules/<id>.md) with its settings and items + one last line "Do NOT use: <OFF modules>".
+// (<engine>/studio/guides/modules/<id>.md) with its settings and items + a section "Always in every reel" with the
+// core parts + one last line "Do NOT use: <OFF modules>".
 // The prompts tell the AI to read MODULES.md. A module with a `check` (registry) runs its CHECKS entry after the AI
 // step, only when the module is ON; a check never fails the job (result.checks[id]).
 import fs from 'node:fs';
@@ -20,9 +25,19 @@ export const FALLBACK = [
   ['tool_screens', 'Tool screens', null, null], ['steps', 'Numbered steps', null, null], ['progress_bar', 'Progress bar', null, null],
   ['proof_numbers', 'Proof numbers', null, null], ['comment_cta', 'Comment to get', null, null],
   ['text_motion', 'Text and motion', null, 'textOnly'], ['chat', 'Chat story', null, 'chat'], ['map', 'Map', null, 'map'],
-  ['my_clips', 'My clips', null, 'clips'], ['captions', 'Captions', null, null], ['music', 'Music', null, null],
-  ['sound_effects', 'Sound effects', null, null],
+  ['my_clips', 'My clips', null, 'clips'],
 ].map(([id, name, check, legacyVisualKey]) => ({ id, name, description: '', guide: `modules/${id}.md`, check, legacyVisualKey }));
+
+// The music moods of our own library (engine studio/tools/audio.mjs MOODS: procedural beds, no paid service).
+export const MUSIC_MOODS = ['warm-pulse', 'bright-tech', 'lofi', 'cinematic', 'chip', 'ambient', 'upbeat', 'tension', 'playful', 'luxe', 'synthwave', 'news'];
+export const LEVELS = ['soft', 'normal', 'loud'];
+// The core parts when the engine has no `core` list (keep in step with saas engine/studio/modules.json).
+export const FALLBACK_CORE = [
+  { id: 'captions', name: 'Captions', defaults: {}, options: {} },
+  { id: 'music', name: 'Music', defaults: { mood: 'auto', level: 'normal' }, options: { mood: ['auto', ...MUSIC_MOODS], level: LEVELS } },
+  { id: 'sound_effects', name: 'Sound effects', defaults: { level: 'normal' }, options: { level: LEVELS } },
+].map((c) => ({ ...c, description: '', guide: `modules/${c.id}.md`, check: null, legacyVisualKey: null, core: true }));
+export const CORE_IDS = FALLBACK_CORE.map((c) => c.id);
 
 const ID = /^[a-z][a-z0-9_]{0,39}$/;
 const BASE_FALLBACK = [
@@ -33,19 +48,39 @@ const BASE_FALLBACK = [
   '- Never invent numbers, prices or results. Use no real brand logos or real people, except the creator\'s own kit files.',
 ].join('\n');
 
-/** The registry of the engine on this Mac: <engineDir>/studio/modules.json, or FALLBACK. Never throws. */
+const regEntry = (m) => ({ id: m.id, name: typeof m.name === 'string' && m.name ? m.name : m.id, description: typeof m.description === 'string' ? m.description : '',
+  guide: typeof m.guide === 'string' && /^modules\/[a-z0-9_]+\.md$/.test(m.guide) ? m.guide : `modules/${m.id}.md`,
+  check: typeof m.check === 'string' && m.check ? m.check : null, legacyVisualKey: typeof m.legacyVisualKey === 'string' ? m.legacyVisualKey : null });
+
+/** One registry core entry → {id, name, description, guide, defaults, options, core: true} (the FALLBACK_CORE values fill gaps). */
+function coreEntry(c) {
+  const fb = FALLBACK_CORE.find((x) => x.id === c.id) || { defaults: {}, options: {} };
+  const options = { ...fb.options };
+  for (const s of Array.isArray(c.settings) ? c.settings : []) {
+    if (s && typeof s.key === 'string' && Array.isArray(s.options)) options[s.key] = s.options.filter((o) => typeof o === 'string');
+  }
+  const d = c.default && typeof c.default === 'object' && c.default.settings && typeof c.default.settings === 'object' ? c.default.settings : {};
+  return { ...regEntry(c), defaults: { ...fb.defaults, ...cleanValue(d) }, options, core: true };
+}
+
+/**
+ * The registry of the engine on this Mac: <engineDir>/studio/modules.json, or FALLBACK. Never throws.
+ * {v, modules, core, source}: `core` lists the parts in every reel; an older engine that still lists captions, music or
+ * sound effects as modules gets them moved to `core`.
+ */
 export function loadRegistry(engineDir) {
   try {
     const j = JSON.parse(fs.readFileSync(path.join(engineDir, 'studio', 'modules.json'), 'utf8'));
-    const mods = (Array.isArray(j.modules) ? j.modules : [])
-      .filter((m) => m && typeof m.id === 'string' && ID.test(m.id))
-      .map((m) => ({ id: m.id, name: typeof m.name === 'string' && m.name ? m.name : m.id, description: typeof m.description === 'string' ? m.description : '',
-        guide: typeof m.guide === 'string' && /^modules\/[a-z0-9_]+\.md$/.test(m.guide) ? m.guide : `modules/${m.id}.md`,
-        check: typeof m.check === 'string' && m.check ? m.check : null, legacyVisualKey: typeof m.legacyVisualKey === 'string' ? m.legacyVisualKey : null }));
-    if (mods.length) return { v: j.v || 1, modules: mods, source: 'engine' };
+    const all = (Array.isArray(j.modules) ? j.modules : []).filter((m) => m && typeof m.id === 'string' && ID.test(m.id));
+    const coreSrc = (Array.isArray(j.core) ? j.core : []).filter((m) => m && typeof m.id === 'string' && ID.test(m.id));
+    for (const id of CORE_IDS) if (!coreSrc.some((c) => c.id === id)) coreSrc.push(all.find((m) => m.id === id) || { id, name: FALLBACK_CORE.find((c) => c.id === id).name });
+    const mods = all.filter((m) => !coreSrc.some((c) => c.id === m.id)).map(regEntry);
+    if (mods.length) return { v: j.v || 1, modules: mods, core: coreSrc.map(coreEntry), source: 'engine' };
   } catch { /* an older engine: no modules.json */ }
-  return { v: 1, modules: FALLBACK, source: 'fallback' };
+  return { v: 1, modules: FALLBACK, core: FALLBACK_CORE, source: 'fallback' };
 }
+
+const regCore = (reg) => (reg && Array.isArray(reg.core) ? reg.core : FALLBACK_CORE);
 
 /** The visual keys of the legacy data.visuals (from the registry: no list of its own). */
 export const legacyVisualKeys = (reg) => reg.modules.map((m) => m.legacyVisualKey).filter(Boolean);
@@ -71,7 +106,7 @@ function cleanValue(v, depth = 0) {
  */
 export function cleanModules(list, reg) {
   if (!Array.isArray(list)) return null;
-  const byId = new Map(reg.modules.map((m) => [m.id, m]));
+  const byId = new Map([...reg.modules, ...regCore(reg)].map((m) => [m.id, m]));
   const out = [], seen = new Set();
   for (const e of list.slice(0, 60)) {
     const id = typeof e === 'string' ? e : e && typeof e === 'object' ? e.id : null;
@@ -81,21 +116,34 @@ export function cleanModules(list, reg) {
     const settings = src.settings && typeof src.settings === 'object' && !Array.isArray(src.settings) ? cleanValue(src.settings) : {};
     // items data: `items`, or a named key of the lease (stats, cta, ...)
     const items = {};
-    for (const [k, v] of Object.entries(src)) if (!['id', 'settings', 'name', 'check'].includes(k)) { const c = cleanValue(v); if (c != null) items[k] = c; }
-    out.push({ id, name: r.name, check: r.check, guide: r.guide, settings, items });
+    for (const [k, v] of Object.entries(src)) if (!['id', 'settings', 'name', 'check', 'core'].includes(k)) { const c = cleanValue(v); if (c != null) items[k] = c; }
+    out.push({ id, name: r.name, check: r.check, guide: r.guide, settings, items, ...(r.core ? { core: true } : {}) });
   }
   return out;
 }
 
+/** The core parts of a job: each registry core part, with the lease's settings (checked) over the registry defaults. */
+export function coreParts(cleaned, reg) {
+  return regCore(reg).map((c) => {
+    const got = (cleaned || []).find((m) => m.id === c.id), s = { ...(c.defaults || {}) };
+    for (const [k, v] of Object.entries((got && got.settings) || {})) {
+      if (Object.hasOwn(c.defaults || {}, k) && (!c.options || !c.options[k] || c.options[k].includes(v))) s[k] = v;
+    }
+    return { id: c.id, name: c.name, check: null, guide: c.guide, settings: s, items: {}, core: true };
+  });
+}
+
 /**
- * The modules of one job: {mode: 'modules'|'legacy', on: [{id, name, check, settings, items}], off: [{id, name}]}.
+ * The modules of one job: {mode: 'modules'|'legacy', on: [{id, name, check, settings, items}], off: [{id, name}],
+ * core: [{id, name, guide, settings, core: true}]}. The core parts are always there (also when the lease leaves them
+ * out) and never in `on` or `off`.
  * legacy (no data.modules): only the characters check of today (kit characters, kit.presence), nothing else changes.
  */
 export function resolveModules(d, reg, kit = d && d.kit) {
-  const on = cleanModules(d && d.modules, reg);
-  if (on) {
-    const ids = new Set(on.map((m) => m.id));
-    return { mode: 'modules', on, off: reg.modules.filter((m) => !ids.has(m.id)).map((m) => ({ id: m.id, name: m.name })) };
+  const all = cleanModules(d && d.modules, reg);
+  if (all) {
+    const on = all.filter((m) => !m.core), ids = new Set(on.map((m) => m.id));
+    return { mode: 'modules', on, off: reg.modules.filter((m) => !ids.has(m.id)).map((m) => ({ id: m.id, name: m.name })), core: coreParts(all, reg) };
   }
   const chars = kit && Array.isArray(kit.characters) ? kit.characters : [];
   const p = cleanPresence(kit && kit.presence);
@@ -104,10 +152,11 @@ export function resolveModules(d, reg, kit = d && d.kit) {
     const r = reg.modules.find((m) => m.id === 'characters') || FALLBACK[0];
     legacyOn.push({ id: 'characters', name: r.name, check: r.check || 'presence', settings: p ? { level: p.level, maxGapSec: p.maxGapSec } : {}, items: {}, legacy: true });
   }
-  return { mode: 'legacy', on: legacyOn, off: [] };
+  return { mode: 'legacy', on: legacyOn, off: [], core: coreParts(null, reg) };
 }
 
-export const isOn = (mods, id) => !!(mods && mods.on.some((m) => m.id === id));
+export const isCore = (id) => CORE_IDS.includes(id);
+export const isOn = (mods, id) => !!(mods && (mods.on.some((m) => m.id === id) || isCore(id) || (mods.core || []).some((m) => m.id === id)));
 export const isOff = (mods, id) => !!(mods && mods.mode === 'modules' && !isOn(mods, id));
 
 // The corner logo boxes (module "logo"): keep in step with the engine (studio/engine/logo.js, runtime/core.js).
@@ -134,6 +183,11 @@ export function settingsLines(m) {
   } else if (m.id === 'logo') {
     const b = logoBox(s.position, s.size);
     L.push(`Settings for this reel: position ${b.position}, size ${b.size} (the box x ${b.x}, y ${b.y}, ${b.w} x ${b.h} px in the 1080x1920 frame).`);
+  } else if (m.id === 'music' && m.core) {
+    const mood = s.mood && s.mood !== 'auto' ? s.mood : 'the template mood';
+    L.push(`Settings for this reel: mood ${mood}, volume ${LEVELS.includes(s.level) ? s.level : 'normal'}. The agent mixes it: do not choose or change the music yourself.`);
+  } else if (m.id === 'sound_effects' && m.core) {
+    L.push(`Settings for this reel: volume ${LEVELS.includes(s.level) ? s.level : 'normal'}.`);
   } else if (m.id === 'pencil_hand') {
     const p = pencilSettings(m);
     L.push(`Settings for this reel: hand ${p.hand}, paper ${p.paper}, speed ${p.speed}, ${p.flip ? 'left hand (from the bottom left)' : 'right hand (from the bottom right)'}.`);
@@ -216,7 +270,18 @@ export function buildModulesMd(mods, { guidesDir, reg }) {
     if (s.length) out.push('', ...s);
     out.push('');
   }
-  out.push(`Do NOT use: ${mods.off.length ? mods.off.map((m) => `${m.name} (\`${m.id}\`)`).join(', ') : 'nothing (every module is on)'}.`);
+  const core = mods.core || coreParts(null, reg);
+  if (core.length) {
+    out.push('# Always in every reel', '', 'These parts are in every reel. They cannot be turned off. Never leave them out.', '');
+    for (const m of core) {
+      out.push(moduleGuide(guidesDir, m, { ...reg, modules: [...reg.modules, ...regCore(reg)] }));
+      const s = settingsLines(m);
+      if (s.length) out.push('', ...s);
+      out.push('');
+    }
+  }
+  const off = mods.off.filter((m) => !isCore(m.id));
+  out.push(`Do NOT use: ${off.length ? off.map((m) => `${m.name} (\`${m.id}\`)`).join(', ') : 'nothing (every module is on)'}.`);
   return out.join('\n') + '\n';
 }
 
@@ -250,18 +315,113 @@ export function filterKit(kit, mods) {
   return out.host || out.files.length ? out : null;
 }
 
-/** reel.json switches for OFF audio/text modules (modules mode): captions off, music off, sound effects silent. */
-export function applyReelSwitches(proj, mods) {
+// music level → dB over the template's own music gain; sound effects level → reel.json sfxGain (normal: the template's)
+export const MUSIC_LEVEL_DB = { soft: -4, normal: 0, loud: 3 };
+export const SFX_LEVEL_GAIN = { soft: 0.35, normal: 0.55, loud: 0.8 };
+
+/** The template's music gain in dB, as the engine mixer picks it (tools/audio.mjs mix): with or without a voice. */
+export function templateMusicDb(style, voiced) {
+  const m = (style && style.audio && style.audio.music) || {}, base = Number.isFinite(m.gainDb) ? m.gainDb : -18;
+  return voiced ? base : Number.isFinite(m.gainDbNoVoice) ? m.gainDbNoVoice : base + 8;
+}
+
+/**
+ * The core parts in reel.json (modules mode). Music and sound effects are never turned off (an old "off" goes away);
+ * captions keep the template's own caption look (style.json). Music: the reel's own mood (opts.mood, a mood of our library) wins, else the core mood ("auto" keeps the
+ * template's); a user's own track (music.file) stays. music.level soft / loud sets music.gainDb to the template value
+ * -4 / +3 dB (opts.style: style.json, opts.voiced). sound_effects.level soft / loud sets sfxGain 0.35 / 0.8; normal
+ * keeps the template's. Returns what changed (["music.mood", "music.level", "sound_effects.level", ...]).
+ */
+export function applyReelSwitches(proj, mods, { mood = null, style = null, voiced = true } = {}) {
   if (!mods || mods.mode !== 'modules') return [];
   const rf = path.join(proj, 'reel.json');
   let reel;
   try { reel = JSON.parse(fs.readFileSync(rf, 'utf8')); } catch { return []; }
-  const done = [];
-  if (!isOn(mods, 'captions')) { reel.captions = { ...(reel.captions || {}), mode: 'off' }; done.push('captions'); }
-  if (!isOn(mods, 'music')) { reel.music = { ...(reel.music || {}), off: true }; done.push('music'); }
-  if (!isOn(mods, 'sound_effects')) { reel.sfxGain = 0; done.push('sound_effects'); }
+  const done = [], core = mods.core || [], set = (id) => (core.find((c) => c.id === id) || {}).settings || {};
+  if (reel.music && reel.music.off) { reel.music = { ...reel.music }; delete reel.music.off; done.push('music.on'); }
+  if (reel.sfxGain === 0) { delete reel.sfxGain; done.push('sound_effects.on'); }
+  const ms = set('music'), own = !!(reel.music && reel.music.file);
+  const want = MUSIC_MOODS.includes(mood) ? mood : ms.mood && ms.mood !== 'auto' && MUSIC_MOODS.includes(ms.mood) ? ms.mood : null;
+  if (want && !own && (reel.music || {}).mood !== want) { reel.music = { ...(reel.music || {}), mood: want }; done.push('music.mood'); }
+  if (ms.level === 'soft' || ms.level === 'loud') {
+    reel.music = { ...(reel.music || {}), gainDb: templateMusicDb(style, voiced) + MUSIC_LEVEL_DB[ms.level] };
+    done.push('music.level');
+  }
+  const fx = set('sound_effects').level;
+  if (fx === 'soft' || fx === 'loud') { reel.sfxGain = SFX_LEVEL_GAIN[fx]; done.push('sound_effects.level'); }
   if (done.length) fs.writeFileSync(rf, JSON.stringify(reel, null, 2) + '\n');
   return done;
+}
+
+// ── Core audio on the classic and HyperFrames paths (`cvr-reel make|new`) ─────────────────────────────────────
+
+// Our studio library moods → the classic engine's moods (saas engine/lib/synth.mjs MOODS; --music takes [a-z] only).
+export const CLASSIC_MOOD = {
+  'warm-pulse': 'calm', 'bright-tech': 'corporate', lofi: 'lofi', cinematic: 'epic', chip: 'playful', ambient: 'calm',
+  upbeat: 'upbeat', tension: 'tense', playful: 'playful', luxe: 'calm', synthwave: 'hype', news: 'corporate',
+};
+
+/**
+ * The core music and sound effects settings straight from the lease (data.modules, core or not): {mood, musicLevel,
+ * sfxLevel}. mood is a studio library mood or null ("auto" = the template's); a level is soft|normal|loud or null.
+ * Used where there is no studio registry (the classic engine, the HyperFrames voice step).
+ */
+export function coreAudio(d) {
+  const list = Array.isArray(d && d.modules) ? d.modules : [];
+  const set = (id) => { const m = list.find((x) => x && x.id === id); return m && m.settings && typeof m.settings === 'object' ? m.settings : {}; };
+  const ms = set('music'), fx = set('sound_effects');
+  return {
+    mood: MUSIC_MOODS.includes(ms.mood) ? ms.mood : null,
+    musicLevel: LEVELS.includes(ms.level) ? ms.level : null,
+    sfxLevel: LEVELS.includes(fx.level) ? fx.level : null,
+  };
+}
+
+/** `cvr-reel make|new` arguments for the core audio: --music (only when the reel has no mood of its own),
+ *  --music-level, --sfx-level (normal = the template's: no flag). An older engine ignores the level flags. */
+export function coreAudioArgs(d) {
+  const c = coreAudio(d), out = [];
+  if ((d.music == null || d.music === '') && c.mood && CLASSIC_MOOD[c.mood]) out.push('--music', CLASSIC_MOOD[c.mood]);
+  if (c.musicLevel && c.musicLevel !== 'normal') out.push('--music-level', c.musicLevel);
+  if (c.sfxLevel && c.sfxLevel !== 'normal') out.push('--sfx-level', c.sfxLevel);
+  return out;
+}
+
+// ── Dialogue voices (module characters, setting "voices") ───────────────────────────────────────────────────────
+
+const SPEAKER = /^[\p{L}\p{N}][\p{L}\p{N} ._-]{0,23}$/u;
+const VOICE_ID = /^[A-Za-z0-9]{1,64}$/;
+export const MAX_SPEAKERS = 6;
+
+/** The characters setting "voices" ("Riya=abc123, Ravi=def456") → {Riya: {voice_id, name}, ...}; bad pairs are skipped. */
+export function parseSpeakers(text) {
+  const out = {};
+  if (typeof text !== 'string') return out;
+  for (const part of text.split(/[,;\n]+/)) {
+    const m = /^\s*([^=:]+?)\s*[=:]\s*([A-Za-z0-9]+)\s*$/.exec(part);
+    if (!m || !SPEAKER.test(m[1]) || !VOICE_ID.test(m[2]) || /[\[\]]/.test(m[1])) continue;
+    if (Object.keys(out).some((k) => k.toLowerCase() === m[1].toLowerCase())) continue;
+    out[m[1]] = { voice_id: m[2], name: m[1] };
+    if (Object.keys(out).length >= MAX_SPEAKERS) break;
+  }
+  return out;
+}
+
+/**
+ * Dialogue (engine guides/voice.md "Dialogue voices"): when the characters module is ON with "voices" set, write
+ * reel.json voice.speakers. Script lines that start with [Name] then use that voice. Returns the speaker names.
+ */
+export function applyDialogueToReel(proj, mods) {
+  if (!mods || mods.mode !== 'modules') return [];
+  const ch = mods.on.find((m) => m.id === 'characters');
+  const speakers = parseSpeakers(ch && ch.settings && ch.settings.voices);
+  if (!Object.keys(speakers).length) return [];
+  const rf = path.join(proj, 'reel.json');
+  let reel;
+  try { reel = JSON.parse(fs.readFileSync(rf, 'utf8')); } catch { return []; }
+  reel.voice = { ...(reel.voice || {}), speakers };
+  fs.writeFileSync(rf, JSON.stringify(reel, null, 2) + '\n');
+  return Object.keys(speakers);
 }
 
 // ── Checks ─────────────────────────────────────────────────────────────────────────────────────────────────────
