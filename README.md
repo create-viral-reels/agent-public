@@ -79,7 +79,7 @@ The 52 reel templates come from the CVR Studio engine in the SaaS repo (`engine/
   `scenes/index.js` from the template demo, then `studio render --final`, `studio export` and the upload
   (`video.mp4`, `cover.jpg`, `captions.srt`).
 - **Claude preset `studio`**: Claude runs in the job workspace. It can write only in `videos/`. It can run only
-  `studio stills`, `studio check` and `studio styles`. It has no web access. Render, mix and export stay with the agent.
+  `studio stills`, `studio check`, `studio styles` and the read-only icon search `studio icons`. It has no web access. Render, mix and export stay with the agent.
   The ElevenLabs key goes only to the voice step, never to Claude.
 - **Limits**: themes, overrides and the logo mark do not apply to templates.
 - **3D**: `3d-story` needs Blender. The agent reports it in its styles only when Blender is installed.

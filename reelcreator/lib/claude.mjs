@@ -111,7 +111,7 @@ export function buildArgs(spec, { jobDir, threeD = STUDIO_3D_ENABLED } = {}) {
       a.push(...STREAM, '--tools', '', '--setting-sources', '', '--append-system-prompt', spec.system, ...NO_WEB);
       break;
     case 'studio':   // a CVR Studio reel (lib/jobs/studio_render.mjs): cwd = the job's workspace. Files in videos/ only,
-      // and only the studio commands that look at a reel (stills, check); render, mix and export stay with the agent.
+      // and only the studio commands that look at a reel (stills, check) or find an icon name (icons, read only); render, mix and export stay with the agent.
       // A Blender template (3d-story) also needs `blender render` (shot previews and draft shots) and `blender check`;
       // the HD shot renders stay with the agent. Note: a shot script is Python that Blender runs unsandboxed.
       // `blender check` covers `blender check --cam` (the camera speed check). `blender kits` (read only) and `blender stage` (the next approval-stop stage; the agent shows its stills to the
@@ -126,7 +126,7 @@ export function buildArgs(spec, { jobDir, threeD = STUDIO_3D_ENABLED } = {}) {
         '--tools', 'Read,Write,Edit,Glob,Grep,Bash',
         '--allowedTools', 'Read', 'Glob', 'Grep', editRule(jobDir, 'videos'),
         'Bash(node studio/tools/studio.mjs stills:*)', 'Bash(node studio/tools/studio.mjs check:*)',
-        'Bash(node studio/tools/studio.mjs styles:*)',
+        'Bash(node studio/tools/studio.mjs styles:*)', 'Bash(node studio/tools/studio.mjs icons:*)',
         'Bash(node studio/tools/studio.mjs blender render:*)', 'Bash(node studio/tools/studio.mjs blender check:*)',
         'Bash(node studio/tools/studio.mjs blender stage:*)', 'Bash(node studio/tools/studio.mjs blender kits:*)',
         'Bash(node studio/tools/studio.mjs animation new:*)', 'Bash(node studio/tools/studio.mjs animation check:*)',
@@ -136,13 +136,13 @@ export function buildArgs(spec, { jobDir, threeD = STUDIO_3D_ENABLED } = {}) {
       break;
     case 'studio_edit':   // a reel edit (lib/jobs/reel_edit.mjs): cwd = the job's workspace with the saved project in
       // videos/reel/. Files in videos/ only. Only the commands that look at a reel: stills, check and scenes (the scene
-      // list); for CVR Animation also the take commands that work inside the project (check, stills, render). No
+      // list), and icons (the icon search, read only); for CVR Animation also the take commands that work inside the project (check, stills, render). No
       // render, mix, export, voice, Blender, film or web: the agent renders, and records a new voice itself.
       a.push(...STREAM, '--setting-sources', '', '--append-system-prompt', spec.system,
         '--tools', 'Read,Write,Edit,Glob,Grep,Bash',
         '--allowedTools', 'Read', 'Glob', 'Grep', editRule(jobDir, 'videos'),
         'Bash(node studio/tools/studio.mjs stills:*)', 'Bash(node studio/tools/studio.mjs check:*)',
-        'Bash(node studio/tools/studio.mjs scenes:*)',
+        'Bash(node studio/tools/studio.mjs scenes:*)', 'Bash(node studio/tools/studio.mjs icons:*)',
         ...(spec.animation ? ['Bash(node studio/tools/studio.mjs animation check:*)', 'Bash(node studio/tools/studio.mjs animation stills:*)',
           'Bash(node studio/tools/studio.mjs animation render:*)'] : []), ...NO_WEB);
       break;
@@ -153,12 +153,12 @@ export function buildArgs(spec, { jobDir, threeD = STUDIO_3D_ENABLED } = {}) {
       break;
     case 'template':   // a new CVR Studio template (lib/jobs/template_create.mjs): cwd = the job folder. Read anywhere
       // (frames/, the 52 templates in styles/, guide/, the engine in studio/), write only the new style folder ./out/<id>/,
-      // and only the studio commands that copy, check and preview a template. No web, no other commands.
+      // and only the studio commands that check and preview a template or find an icon name (icons, read only). No web, no other commands.
       a.push(...STREAM, '--setting-sources', '', '--append-system-prompt', spec.system,
         '--tools', 'Read,Write,Edit,Glob,Grep,Bash',
         '--allowedTools', 'Read', 'Glob', 'Grep', editRule(jobDir, `out/${spec.styleId}`),
         'Bash(node studio/tools/studio.mjs check:*)', 'Bash(node studio/tools/studio.mjs stills:*)',
-        'Bash(node studio/tools/studio.mjs styles:*)', ...NO_WEB);
+        'Bash(node studio/tools/studio.mjs styles:*)', 'Bash(node studio/tools/studio.mjs icons:*)', ...NO_WEB);
       break;
     default:
       throw new JobError('invalid_request', 'unknown preset');

@@ -131,6 +131,16 @@ test('studio preset: animation faces/stage and blender stage/kits allowed; never
   assert.ok(!allowed.some((x) => /studio\.mjs film/.test(x)), 'no film while STUDIO_3D_ENABLED is false');
 });
 
+test('icons: studio, studio_edit and template may run the read-only icon search; no other preset may', () => {
+  const rule = 'Bash(node studio/tools/studio.mjs icons:*)';
+  const argsOf = (preset) => buildArgs({ preset, prompt: 'p', system: 's', model: 'opus', styleId: 'c-abcd2345', timeoutSec: 60 }, { jobDir: '/tmp/ws' });
+  for (const p of ['studio', 'studio_edit', 'template']) {
+    const icons = argsOf(p).filter((x) => /icons/.test(x));
+    assert.deepEqual(icons, [rule], p);   // exactly this command: not icons-import, not a wider rule
+  }
+  for (const p of ['ask', 'repair', 'inspire', 'research', 'hf_edit']) assert.ok(!argsOf(p).some((x) => /icons|Bash/.test(x)), p);
+});
+
 // ── Track 1: core audio on the classic and HyperFrames paths ───────────────────────────────────────────────────
 test('core audio: mood and levels → cvr-reel make flags; the reel\'s own mood wins', () => {
   for (const m of MUSIC_MOODS) assert.ok(/^[a-z]+$/.test(CLASSIC_MOOD[m]), m);

@@ -235,7 +235,7 @@ test('unpackBundle: refuses files outside <id>/, links and a style.json for anot
 
 // ── Claude preset 'template' ─────────────────────────────────────────────────────────────────────────────────────
 
-test("claude preset 'template': one style folder writable, only check/stills/styles, no web, ~40 min", () => {
+test("claude preset 'template': one style folder writable, only check/stills/styles/icons, no web, ~40 min", () => {
   const s = sanitizeSpec({ preset: 'template', prompt: 'x', styleId: 'c-abcd2345' });
   assert.equal(s.timeoutSec, 2400);
   assert.equal(sanitizeSpec({ preset: 'template', prompt: 'x', styleId: 'c-abcd2345', timeoutSec: 99999 }).timeoutSec, 2700);
@@ -245,7 +245,7 @@ test("claude preset 'template': one style folder writable, only check/stills/sty
   const allowed = a.slice(a.indexOf('--allowedTools') + 1, a.indexOf('--disallowedTools'));
   assert.deepEqual(allowed, ['Read', 'Glob', 'Grep', 'Edit(./out/c-abcd2345/**)',
     'Bash(node studio/tools/studio.mjs check:*)', 'Bash(node studio/tools/studio.mjs stills:*)',
-    'Bash(node studio/tools/studio.mjs styles:*)']);
+    'Bash(node studio/tools/studio.mjs styles:*)', 'Bash(node studio/tools/studio.mjs icons:*)']);
   assert.deepEqual(a.slice(a.indexOf('--disallowedTools')), ['--disallowedTools', 'WebSearch', 'WebFetch']);
   // with the job folder: an absolute rule, so a `cd` in Claude's shell does not move the writable folder
   const b = buildArgs(s, { jobDir: '/no/such/job dir' });
