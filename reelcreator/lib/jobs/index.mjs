@@ -22,6 +22,8 @@ import * as templateCreate from './template_create.mjs';
 import * as reelTranscode from './reel_transcode.mjs';
 import * as reelStrip from './reel_strip.mjs';
 import * as voicePreview from './voice_preview.mjs';
+import * as facePrepare from './face_prepare.mjs';
+import { dropCache, sweepCache } from './face_common.mjs';
 
 export const HANDLERS = {
   claude_ask: { run: claudeAsk.run },
@@ -38,6 +40,7 @@ export const HANDLERS = {
   template_create: { run: templateCreate.run },    // a new template: Claude preset template + `studio check|demo`
   reel_transcode: { run: reelTranscode.run, resume: reelTranscode.resume },   // "Make small copy" of an old reel (ffmpeg)
   reel_strip: { run: reelStrip.run, resume: reelStrip.resume },   // the frame strip of an old reel (ffmpeg; reel edit)
+  face_prepare: { run: facePrepare.run, resume: facePrepare.resume },   // a face video: words, face track, cuts (its reel is a `render`)
   voice_preview: { run: voicePreview.run },   // Voicebox voice samples (a restart makes them again: they are short)
 };
 
@@ -52,13 +55,29 @@ class Canceled extends Error {}
 
 // The inputs that make a reel (server jobs/handlers/render.py LEASE_KEYS): equal keys = the same reel.
 const REEL_KEYS = ['style', 'scriptText', 'lang', 'lenSec', 'voiceId', 'music', 'draft', 'title', 'theme', 'overrides', 'characters',
-  'edit'];   // a reel edit (reel_edit.mjs) is never the same reel as its source
+  'edit',   // a reel edit (reel_edit.mjs) is never the same reel as its source
+  'face', 'restyle', 'correct'];   // a face reel, "Change style", "Correct it": another request is another reel
+// signed addresses are new in each lease of the same reel: they do not count
+const noLinks = (v) => (Array.isArray(v) ? v.map(noLinks)
+  : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).filter(([k]) => k !== 'url').map(([k, x]) => [k, noLinks(x)])) : v);
+const NEW_KEYS = new Set(['face', 'restyle', 'correct']);
 const stable = (v) => (Array.isArray(v) ? v.map(stable)
   : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, stable(v[k])])) : v);
 export function reelKey(data) {
   const d = data || {};
   if (typeof d.scriptText !== 'string' || !d.scriptText.trim()) return null;
-  return JSON.stringify(REEL_KEYS.map((k) => [k, stable(d[k] ?? null)]));
+  return JSON.stringify(REEL_KEYS.map((k) => [k, stable(NEW_KEYS.has(k) ? noLinks(d[k] ?? null) : d[k] ?? null)]));
+}
+
+/** The face video of a job (its files show a real person), or null. */
+export function faceIdOf(type, data) {
+  const d = data || {}, id = type === 'face_prepare' ? d.faceVideoId : type === 'render' && d.face && typeof d.face === 'object' ? d.face.faceVideoId : null;
+  return typeof id === 'string' && id ? id.toLowerCase() : null;
+}
+/** A finished reel in a job folder: video.mp4, or only preview.mp4 for a reel that did not pass the quality check. */
+function hasReel(dir) {
+  if (fs.existsSync(path.join(dir, 'video.mp4'))) return true;
+  try { return JSON.parse(fs.readFileSync(path.join(dir, 'result.json'), 'utf8')).held === true && fs.existsSync(path.join(dir, 'preview.mp4')); } catch { return false; }
 }
 
 // The agent stopped or restarted during the job: the server puts it back in the queue without using an attempt
@@ -260,7 +279,7 @@ export class Runner {
       if (entry.canceled || e instanceof Canceled || (e instanceof JobError && e.type === 'canceled')) {
         this.postFail(entry.id, new JobError('canceled', 'Canceled.', { retryable: false }), 'canceled');
         // the whole tree is gone (killChildren): the half-made files go too, nothing of a cancelled job is uploaded
-        if (entry.canceled) this.removeWorkDir(entry.id, entry.dir);
+        if (entry.canceled) { this.removeWorkDir(entry.id, entry.dir); this.dropFace(entry.type, entry.data); }
         return;
       }
       let err = e;
@@ -303,7 +322,22 @@ export class Runner {
     if (err.usage && typeof err.usage === 'object') body.usage = err.usage;   // tokens of a Claude call that failed
     this.db.updateJob(id, { status, error: { type: body.type, message: body.message } });
     this.outbox.add('fail', `/jobs/${id}/fail`, body, id);
+    this.dropPrivate(id, body.type);
     L.info('job failed', { jobId: id, type: body.type, retryable: body.retryable });
+  }
+
+  /** The clip of a person does not stay in the folder of a job that failed. A failed upload keeps it for one more try. */
+  dropPrivate(id, errType) {
+    if (errType === 'upload_failed') return;
+    const e = this.active.get(id), j = e ? null : this.db.getJob(id);
+    const type = e ? e.type : j && j.type, data = e ? e.data : j && j.data, dir = e ? e.dir : j && j.work_dir;
+    if (dir && faceIdOf(type, data)) this.removeWorkDir(id, dir);
+  }
+
+  /** A cancel deletes the local copy of the face video too. */
+  dropFace(type, data) {
+    const id = faceIdOf(type, data);
+    if (id) dropCache(this.P, id);
   }
 
   progress(entry, stage, stageText, pct) {
@@ -393,6 +427,7 @@ export class Runner {
     if (j && !['done', 'failed', 'canceled'].includes(j.status)) {
       if (j.pid && pidAlive(j.pid)) killTree(j.pid, 'SIGKILL');
       this.postFail(jobId, new JobError('canceled', 'Canceled.', { retryable: false }), 'canceled');
+      this.dropFace(j.type, j.data);
       return true;
     }
     return false;
@@ -434,6 +469,7 @@ export class Runner {
         this.db.updateJob(j.id, { status: 'canceled' });
         this.db.dropJobOutbox(j.id);
         if (j.work_dir) this.removeWorkDir(j.id, j.work_dir);
+        this.dropFace(j.type, j.data);
         continue;
       }
       if (j.status === 'reporting') continue;   // its complete/fail row is still in the outbox
@@ -468,9 +504,10 @@ export class Runner {
     const now = Date.now();
     const keep = this.t.keepUploadFailedMs ?? 7 * 24 * 3600_000;
     for (const r of this.db.terminalJobsBefore(now - this.t.workDirTtlMs)) {
-      if (r.error && r.error.type === 'upload_failed' && r.updated_at > now - keep) continue;
+      if (r.error && r.error.type === 'upload_failed' && r.updated_at > now - keep && !faceIdOf(r.type, r.data)) continue;   // a face video: 24 h at most
       this.removeWorkDir(r.id, r.work_dir);
     }
+    if (this.P.faceCache) sweepCache(this.P, this.t.faceCacheTtlMs ?? 24 * 3600_000, new Set([...this.active.values()].map((e) => faceIdOf(e.type, e.data)).filter(Boolean)), now);
   }
 
   /**
@@ -481,7 +518,7 @@ export class Runner {
   reusable(id, type, data, dir) {
     try {
       if (!HANDLERS[type] || !HANDLERS[type].resume) return null;
-      const ready = (d) => !!d && fs.existsSync(path.join(d, 'result.json')) && (type !== 'render' || fs.existsSync(path.join(d, 'video.mp4')));
+      const ready = (d) => !!d && fs.existsSync(path.join(d, 'result.json')) && (type !== 'render' || hasReel(d));
       const prev = this.db.getJob(id);
       if (prev && prev.status === 'failed' && prev.error && prev.error.type === 'upload_failed' && ready(dir)) return { id, dir };
       if (type !== 'render') return null;

@@ -20,6 +20,7 @@
 #   setup.sh serve-uninstall                   stop and remove the LaunchAgent
 #   setup.sh uninstall [--yes]                 delete ROOT only (removes the LaunchAgents first)
 #   setup.sh voicebox-install                  Voicebox only (the free voice on this Mac): the pinned app, sha256 checked
+#   setup.sh whisper-install                   whisper-cli only (writes down speech on this Mac): pinned, sha256 checked
 #   setup.sh hyperframes-install               HyperFrames (second renderer) only: pinned CLI, its Chrome, GSAP and
 #                                              fonts under ROOT/runtime/hyperframes, ROOT/bin/cvr-hf; idempotent
 #                                              (also run by install and reelcreator-install)
@@ -75,6 +76,16 @@ VOICEBOX_TEAM_ID="YB4V2VA9YY"  # the Developer ID team that signs Voicebox.app (
 VOICEBOX_SHA256_x64="79404ac78eb2384a94e8f8fe973649ec2d53d9fead8bb0235502ead75ebc2706"
 VOICEBOX_MB=2600              # free disk needed: the download, the unpacked app and a first voice model
 
+# whisper-cli (whisper.cpp, MIT): writes down the words of a face video and of a voice recording, offline. The project
+# has no Mac program in its releases, so this is the Homebrew build 1.8.3, the last one that holds all its libraries.
+# Homebrew itself is not necessary. Each file has its sha256 as its address. The speech model is NOT installed here: the
+# engine downloads it (574 MB, sha256 checked) at the first face video without ElevenLabs.
+WHISPER_VERSION="1.8.3"
+WHISPER_BASE_URL="https://ghcr.io/v2/homebrew/core/whisper-cpp/blobs/sha256:"
+WHISPER_SHA256_arm64="f0901568c7babbd3022a043887007400e4b57a22d3a90b9c0824d01fa3a77270"
+WHISPER_SHA256_x64="e6c2f78cbc5d6b311dfe24d8c5d4ffc68a634465c5e35ed11746068583d273c4"
+WHISPER_MACOS_MIN=14
+
 SKILL_NAME="create-viral-reels"
 
 # ---------------------------------------------------------------- paths
@@ -105,6 +116,7 @@ RC_LOGS="$HOME/Library/Logs/CreateViralReels"
 RC_NODE_MIN="22.13.0"
 HF_DIR="$RUNTIME/hyperframes"
 VOICEBOX_DIR="$RUNTIME/voicebox"
+WHISPER_DIR="$RUNTIME/whisper"
 
 # Sources shipped next to this script in the repo (panel/agent/setup.sh -> panel/engine, panel/agent/skills).
 # The engine lives in the SaaS repo (create-viral-reels/saas, folder engine/). It is found, in order, at
@@ -905,6 +917,8 @@ cmd_reelcreator_install() {
   write_wrappers
   step "HyperFrames (second renderer)"
   install_hyperframes
+  step "whisper-cli (writes down speech on this Mac)"
+  install_whisper "$(detect_arch)"
   step "Voicebox (free voice on this Mac)"
   install_voicebox "$(detect_arch)"
 
@@ -1108,6 +1122,60 @@ cmd_voicebox_install() {
   install_voicebox "$(detect_arch)"
 }
 
+# ---------------------------------------------------------------- whisper-cli (agent lib/jobs/face_prepare.mjs)
+whisper_fail() { warn "whisper-cli: $1 (face videos then need an ElevenLabs key; run install again to retry)"; rm -rf "$RUNTIME/whisper.new" "$TMP/whisper.tar.gz.part"; return 0; }
+
+# install_whisper <arch>: the pinned whisper-cli and its libraries into RUNTIME/whisper-<version>-<arch> (sha256 checked).
+# Never stops the install. CVR_SKIP_WHISPER=1 skips it. CVR_WHISPER_TARBALL / CVR_WHISPER_SHA256 exist for tests.
+install_whisper() {
+  local arch="$1" want got os name="whisper-$WHISPER_VERSION-$1" part="$TMP/whisper.tar.gz.part" new="$RUNTIME/whisper.new" src f
+  if [ "${CVR_SKIP_WHISPER:-0}" = "1" ]; then info "whisper-cli skipped (CVR_SKIP_WHISPER=1)"; return 0; fi
+  if [ -x "$RUNTIME/$name/bin/whisper-cli" ] && [ "$(readlink "$WHISPER_DIR" 2>/dev/null || true)" = "$name" ]; then
+    ok "whisper-cli $WHISPER_VERSION (already installed)"; return 0
+  fi
+  os="$(sw_vers -productVersion 2>/dev/null | cut -d. -f1 || true)"
+  if [ -n "$os" ] && [ "$os" -lt "$WHISPER_MACOS_MIN" ]; then whisper_fail "it needs macOS $WHISPER_MACOS_MIN or newer (this is $os)"; return 0; fi
+  eval "want=\${CVR_WHISPER_SHA256:-\$WHISPER_SHA256_$arch}"
+  if [ -n "${CVR_WHISPER_TARBALL:-}" ]; then
+    cp -f "$CVR_WHISPER_TARBALL" "$part" || { whisper_fail "test tarball missing"; return 0; }
+  else
+    info "downloading whisper-cli $WHISPER_VERSION ($arch, about 4 MB)"
+    # "QQ==" is the public guest token of this file store, not a secret
+    curl -fL --retry 3 --proto '=https' --tlsv1.2 -sS -H 'Authorization: Bearer QQ==' -o "$part" "$WHISPER_BASE_URL$want" \
+      || { whisper_fail "the download failed"; return 0; }
+  fi
+  got="$(sha256_of "$part")"
+  [ "$got" = "$want" ] || { whisper_fail "checksum mismatch (expected $want, got $got)"; return 0; }
+  rm -rf "$new"; mkdir -p "$new/x" "$new/bin" "$new/lib"
+  tar -xzf "$part" -C "$new/x" || { whisper_fail "the download does not unpack"; return 0; }
+  rm -f "$part"
+  src="$new/x/whisper-cpp/$WHISPER_VERSION"
+  [ -f "$src/libexec/bin/whisper-cli" ] || { whisper_fail "whisper-cli is missing from the download"; return 0; }
+  # only the program, its libraries (it finds them at ../lib) and its license
+  cp "$src/libexec/bin/whisper-cli" "$new/bin/" || { whisper_fail "the program could not be copied"; return 0; }
+  for f in "$src"/libexec/lib/*.dylib; do
+    if [ -e "$f" ]; then cp -P "$f" "$new/lib/" || { whisper_fail "a library could not be copied"; return 0; }; fi
+  done
+  if [ -f "$src/LICENSE" ]; then cp "$src/LICENSE" "$new/" || true; fi
+  rm -rf "$new/x"
+  chmod -R u+w "$new"; chmod 755 "$new/bin/whisper-cli"
+  xattr -dr com.apple.quarantine "$new" 2>/dev/null || true
+  for f in "$new"/lib/*.dylib "$new/bin/whisper-cli"; do
+    if [ -f "$f" ] && [ ! -L "$f" ] && ! codesign -v "$f" 2>/dev/null; then codesign -s - -f "$f" 2>/dev/null || true; fi
+  done
+  "$new/bin/whisper-cli" --help >/dev/null 2>&1 || { whisper_fail "the program does not start on this Mac"; return 0; }
+  rm -rf "${RUNTIME:?}/$name"; mv "$new" "$RUNTIME/$name"
+  ln -sfh "$name" "$WHISPER_DIR"
+  ok "whisper-cli $WHISPER_VERSION -> $WHISPER_DIR (sha256 verified; the speech model downloads at its first use)"
+}
+
+cmd_whisper_install() {
+  preflight
+  mkdir -p "$STATE" "$TMP" "$RUNTIME"
+  step "whisper-cli $WHISPER_VERSION -> $WHISPER_DIR"
+  install_whisper "$(detect_arch)"
+}
+
 cmd_install() {
   local edir="" eurl="" esum="" with3d=0
   while [ $# -gt 0 ]; do
@@ -1135,6 +1203,8 @@ cmd_install() {
   install_skill
   step "HyperFrames (second renderer)"
   install_hyperframes
+  step "whisper-cli (writes down speech on this Mac)"
+  install_whisper "$(detect_arch)"
   step "Voicebox (free voice on this Mac)"
   install_voicebox "$(detect_arch)"
   if [ "$with3d" -eq 1 ]; then
@@ -1172,6 +1242,7 @@ cmd_status() {
   fi
   if [ -f "$SKILL_DST/SKILL.md" ]; then info "skill:   $SKILL_NAME installed (claude-home/skills)"; else info "skill:   missing"; fi
   if [ -f "$STATE/elevenlabs.key" ]; then info "ElevenLabs key: set (state/elevenlabs.key)"; else info "ElevenLabs key: not set (reels render without voice)"; fi
+  if [ -x "$WHISPER_DIR/bin/whisper-cli" ]; then info "whisper-cli: $WHISPER_VERSION ($WHISPER_DIR)"; else info "whisper-cli: not installed (face videos need an ElevenLabs key)"; fi
   v="$(voicebox_app_version "$VOICEBOX_DIR/Voicebox.app")"
   if [ -n "$v" ]; then info "Voicebox: $v ($VOICEBOX_DIR)"
   else info "Voicebox: $(sed -n 's/.*"state":"\([a-z]*\)".*"reason":"\([^"]*\)".*/\1 \2/p' "$STATE/voicebox.json" 2>/dev/null || echo 'not installed')"; fi
@@ -1269,11 +1340,12 @@ main() {
     reelcreator) cmd_reelcreator "$@" ;;
     hyperframes-install) cmd_hyperframes_install ;;
     voicebox-install)    cmd_voicebox_install ;;
+    whisper-install)     cmd_whisper_install ;;
     hf)        [ -x "$BIN/cvr-hf" ] || die "HyperFrames is not installed; run: $0 hyperframes-install"; exec "$BIN/cvr-hf" "$@" ;;
     pair)        cmd_reelcreator pair "$@" ;;
     library-dir) cmd_library_dir "$@" ;;
-    ""|-h|--help|help) sed -n '2,38p' "$0" | sed 's/^# \{0,1\}//' ;;
-    *) die "unknown command: $cmd (install|status|claude|reel|serve|serve-install|serve-uninstall|uninstall|reelcreator-install|reelcreator-uninstall|reelcreator|pair|library-dir|hyperframes-install|voicebox-install|hf)" ;;
+    ""|-h|--help|help) sed -n '2,39p' "$0" | sed 's/^# \{0,1\}//' ;;
+    *) die "unknown command: $cmd (install|status|claude|reel|serve|serve-install|serve-uninstall|uninstall|reelcreator-install|reelcreator-uninstall|reelcreator|pair|library-dir|hyperframes-install|voicebox-install|whisper-install|hf)" ;;
   esac
 }
 

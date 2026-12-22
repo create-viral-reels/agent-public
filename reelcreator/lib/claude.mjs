@@ -9,19 +9,19 @@ import { aiChoice, runMinimax } from './minimax.mjs';
 import { STUDIO_3D_ENABLED } from './flags.mjs';
 
 export const MODELS = ['opus', 'sonnet', 'haiku'];
-export const PRESETS = ['ask', 'inspire', 'research', 'repair', 'studio', 'template', 'studio_edit', 'hf_edit'];
+export const PRESETS = ['ask', 'inspire', 'research', 'repair', 'studio', 'template', 'studio_edit', 'studio_face', 'hf_edit'];
 export const MAX_PROMPT = 200_000;
 export const MAX_TIMEOUT_SEC = 600;
 // studio: Claude writes and checks a whole CVR Studio reel (scenes, stills, check), so it may take longer;
 // a Blender HD 3D template (3d-story) also previews and draft-renders its 3D shots (STYLE.md: 3D renders take time): 1 h
 // template: Claude writes a whole new template folder from a built-in one and renders its demo stills (template_create)
 // studio_edit: a reel edit (lib/jobs/reel_edit.mjs): Claude changes the picked scenes of a saved reel project
-export const MAX_TIMEOUT_SEC_BY = { studio: 3600, template: 2700, studio_edit: 3600, hf_edit: 1800 };
-export const DEFAULT_TIMEOUT_SEC = { ask: 300, inspire: 360, research: 300, repair: 120, studio: 1800, template: 2400, studio_edit: 1800, hf_edit: 900 };
+export const MAX_TIMEOUT_SEC_BY = { studio: 3600, template: 2700, studio_edit: 3600, studio_face: 3600, hf_edit: 1800 };
+export const DEFAULT_TIMEOUT_SEC = { ask: 300, inspire: 360, research: 300, repair: 120, studio: 1800, template: 2400, studio_edit: 1800, studio_face: 1800, hf_edit: 900 };
 // Safe floors: a spec never runs Claude for less than this (a unit slip once gave the studio step 1.8 s).
 // studio is agent-made (studio_render.mjs), so its base 30 min is the floor; every other preset gets MIN_TIMEOUT_SEC.
 export const MIN_TIMEOUT_SEC = 30;
-export const MIN_TIMEOUT_SEC_BY = { studio: 1800, studio_edit: 300, hf_edit: 300 };
+export const MIN_TIMEOUT_SEC_BY = { studio: 1800, studio_edit: 300, studio_face: 300, hf_edit: 300 };
 export const STYLE_ID_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
 // Only these environment values reach a studio / template Claude run (and through it the studio commands it runs).
 const PASS_ENV = ['STUDIO_EXTRA_STYLES'];
@@ -145,6 +145,15 @@ export function buildArgs(spec, { jobDir, threeD = STUDIO_3D_ENABLED } = {}) {
         'Bash(node studio/tools/studio.mjs scenes:*)', 'Bash(node studio/tools/studio.mjs icons:*)',
         ...(spec.animation ? ['Bash(node studio/tools/studio.mjs animation check:*)', 'Bash(node studio/tools/studio.mjs animation stills:*)',
           'Bash(node studio/tools/studio.mjs animation render:*)'] : []), ...NO_WEB);
+      break;
+    case 'studio_face':   // the graphics of a face reel (lib/jobs/face_render.mjs): cwd = the job's workspace. Write only the
+      // scenes, post.json and project.css of videos/reel/: the clip, the layout, the words and the voice are not in the rule. Only the
+      // commands that look at the reel: stills, `face check` (the check with the face rules) and icons (read only).
+      a.push(...STREAM, '--setting-sources', '', '--append-system-prompt', spec.system,
+        '--tools', 'Read,Write,Edit,Glob,Grep,Bash',
+        '--allowedTools', 'Read', 'Glob', 'Grep', editRule(jobDir, 'videos/reel/scenes'), editRule(jobDir, 'videos/reel').replace('/**)', '/post.json)'), editRule(jobDir, 'videos/reel').replace('/**)', '/project.css)'),
+        'Bash(node studio/tools/studio.mjs stills:*)', 'Bash(node studio/tools/studio.mjs face check:*)',
+        'Bash(node studio/tools/studio.mjs icons:*)', ...NO_WEB);
       break;
     case 'hf_edit':   // a HyperFrames reel edit (lib/jobs/hf_edit.mjs): cwd = the job folder. Read anywhere in it (the
       // pictures, notes and old frames in edit/), write only edit/work/ (index.html). No shell, no web.
@@ -290,7 +299,7 @@ function modelUsed(data, alias) {
 
 /** studio / template runs: the job's workspace and the allowed extra values (ctx.env); nothing for other presets. */
 export function studioEnvFor(spec, ctx) {
-  if (spec.preset !== 'studio' && spec.preset !== 'template' && spec.preset !== 'studio_edit') return {};
+  if (!['studio', 'template', 'studio_edit', 'studio_face'].includes(spec.preset)) return {};
   const out = { STUDIO_WORKSPACE: ctx.jobDir };
   for (const k of PASS_ENV) if (ctx.env && typeof ctx.env[k] === 'string' && ctx.env[k]) out[k] = ctx.env[k];
   return out;

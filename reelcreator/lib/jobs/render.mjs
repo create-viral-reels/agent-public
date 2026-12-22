@@ -323,8 +323,8 @@ export async function run(ctx) {
   await finish(ctx, meta);
 }
 
-const EXTRA_KINDS = new Set(['strip', 'project']);
-const EXTRA_NAME = /^(strip-\d{2}\.jpg|project\.tgz)$/;
+const EXTRA_KINDS = new Set(['strip', 'project', 'face_cut']);
+const EXTRA_NAME = /^(strip-\d{2}\.jpg|project\.tgz|cut\.mp4)$/;
 
 /** Upload phase (also used to resume a job left in `uploading` after a restart). */
 export async function finish(ctx, meta) {
@@ -332,7 +332,8 @@ export async function finish(ctx, meta) {
   const m = meta || JSON.parse(fs.readFileSync(path.join(dir, 'result.json'), 'utf8'));
   ctx.setStatus('uploading');
   ctx.progress('uploading', 'Uploading the reel', 99);
-  const files = OUTPUTS.filter(([, name]) => fs.existsSync(path.join(dir, name)))
+  // a held reel (it did not pass the quality check, lib/jobs/quality.mjs): the preview only, never the master or the phone copy
+  const files = OUTPUTS.filter(([kind, name]) => fs.existsSync(path.join(dir, name)) && !(m.held && (kind === 'video' || kind === 'phone')))
     .map(([kind, name, contentType]) => ({ name, kind, path: path.join(dir, name), contentType }));
   // a CVR Studio reel's frame strip (strip-NN.jpg) and saved project (project.tgz) for a later edit (studio_render.saveForEdit)
   const extra = (Array.isArray(m.extra) ? m.extra : []).filter((f) => f && EXTRA_KINDS.has(f.kind) && EXTRA_NAME.test(String(f.name))
@@ -341,8 +342,9 @@ export async function finish(ctx, meta) {
   await ctx.complete({ durationSec: m.durationSec, sizeBytes: m.sizeBytes, ...(m.previewBytes ? { previewBytes: m.previewBytes } : {}),
     width: m.width, height: m.height, ...(m.check ? { check: m.check } : {}), ...(m.presenceCheck ? { presenceCheck: m.presenceCheck } : {}),
     ...(m.voice ? { voice: m.voice } : {}),   // the voice cost and the draft voice (studio_render.voiceSummary)
+    ...(m.quality ? { quality: m.quality } : {}), ...(m.post ? { post: m.post } : {}), ...(m.voiceCheck ? { voiceCheck: m.voiceCheck } : {}),
     ...(m.strip && extra.some((f) => f.kind === 'strip') ? { strip: m.strip } : {}), ...(m.edit ? { edit: m.edit } : {}) });
-  await keepJobCopy(ctx, files);   // the Mac's reel library (lib/library.mjs); never fails the job
+  if (!m.held) await keepJobCopy(ctx, files);   // the Mac's reel library (lib/library.mjs); never fails the job
   ctx.removeWorkDir();
 }
 

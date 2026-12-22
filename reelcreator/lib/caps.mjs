@@ -10,6 +10,7 @@ import { claudeVersion } from './claude.mjs';
 import { aiProviders } from './minimax.mjs';
 import { blenderStatus, threeDSupported } from './jobs/studio_render.mjs';
 import { voiceboxInfo } from './voicebox.mjs';
+import { engineEnv, faceTool } from './jobs/face_common.mjs';
 
 function sysctl(name) {
   try { return execFileSync('/usr/sbin/sysctl', ['-n', name], { encoding: 'utf8' }).trim(); } catch { return null; }
@@ -75,6 +76,25 @@ export function carouselInfo(P) {
   return { installed: engineInfo(P).installed && files.every((f) => fs.existsSync(path.join(P.engineDir, f))) };
 }
 
+/**
+ * Face videos: {installed, v, faces, hands, stt: {offline, model}} from `studio face doctor`. `v` is the version of the
+ * agent code (face videos, Change style, Correct it), so it is there also when the engine has no face tool.
+ * stt.offline: whisper-cli is here. The speech model is not necessary: it downloads at the first use.
+ */
+export async function faceVideoInfo(P) {
+  const none = { installed: false, v: 1, faces: null, hands: false, stt: { offline: false, model: null } };
+  const node = path.join(P.nodeDir, 'node'), root = path.join(P.engineDir, 'studio');
+  if (!fs.existsSync(faceTool(P)) || !isExecutable(node) || !isExecutable(P.ffmpeg) || !isExecutable(P.ffprobe)) return none;
+  try {
+    const r = await runProcess(node, [path.join(root, 'tools', 'studio.mjs'), 'face', 'doctor', '--json'], { cwd: root, env: engineEnv(P), timeoutMs: 60_000 });
+    const j = JSON.parse(r.stdout.trim().split('\n').filter((l) => l.startsWith('{')).pop() || 'null');
+    if (r.code !== 0 || !j || typeof j !== 'object') return none;
+    const s = j.stt || {};
+    return { installed: j.installed === true && fs.existsSync(path.join(root, 'node_modules', 'playwright', 'package.json')), v: 1, faces: typeof j.faces === 'string' ? j.faces : null, hands: j.hands === true,
+      stt: { offline: s.program === true || s.offline === true, model: typeof s.model === 'string' ? s.model : null } };
+  } catch { return none; }
+}
+
 /** Static-ish facts; claude status and jobs are added by the caller. */
 export async function collectCaps(P) {
   const eng = engineInfo(P);
@@ -97,6 +117,7 @@ export async function collectCaps(P) {
     transcode: { installed: !!ffmpeg },   // reel_transcode: the small copy of an old reel (lib/jobs/reel_transcode.mjs)
     // the reel edit (lib/jobs/reel_edit.mjs, reel_strip.mjs): the engine's `studio scenes` and ffmpeg
     reelEdit: { installed: !!ffmpeg && fs.existsSync(path.join(P.engineDir, 'studio', 'tools', 'scenes.mjs')), hf: true, marks: true },   // marks: the region marks of the frame editor (lib/jobs/marks.mjs)
+    faceVideo: await faceVideoInfo(P),   // lib/jobs/face_prepare.mjs, face_render.mjs, restyle.mjs
     styles: eng.styles,
     // the voices of this Mac: Voicebox (lib/voicebox.mjs; installed by setup.sh, its server started for a voice job)
     voice: { voicebox: await voiceboxInfo(P) },

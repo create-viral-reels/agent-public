@@ -153,7 +153,8 @@ export async function fetchEditInputs(edit, ws, { proj = null, signal, fetchFile
 // ── the saved project (project.tgz) ─────────────────────────────────────────────────────────────────────────────
 // Left out: the outputs, the stills, the build videos and chunks, the mix, the edit compare stills, and the frame
 // folders of footage/ (kit clips are added again from the kit; a CVR Animation take is rendered again).
-const SKIP_TOP = new Set(['out', 'stills', 'strip', 'node_modules', '.git']);
+// cut.mp4 (a face reel) is its own upload (kind face_cut), so it is not in the project a second time.
+const SKIP_TOP = new Set(['out', 'stills', 'strip', 'node_modules', '.git', 'cut.mp4']);
 const SKIP_BUILD = /^(_chunks|before|after|marks|_sheet\.html|.*\.mp4|mix\.wav|render-errors\.txt)$/;
 
 /** The files of a project to save, relative to it (sorted). */

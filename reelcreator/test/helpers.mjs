@@ -36,6 +36,7 @@ export function makeEnv(opts = {}) {
     RC_BACKOFF_BASE_MS: '50', RC_BACKOFF_MAX_MS: '300', RC_POLL_TIMEOUT_MS: '5000',
     RC_PROGRESS_MIN_MS: '50', RC_LOGIN_SETTLE_MS: '50', RC_STATUS_EVERY_MS: '600000',
     RC_NO_OPEN: '1',
+    STUDIO_MODELS_DIR: path.join(root, 'models'), RC_SPEECH_MODELS: '{}',   // no speech model download in a test
     ...(opts.env || {}),
   };
   const P = paths(env);
@@ -83,3 +84,20 @@ export function makeEnv(opts = {}) {
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 export function pidAlive(pid) { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } }
+
+/** A fake CVR Studio engine in this environment (test/fixtures/fake-studio.mjs). `styles` = {id: style.json}. */
+export function addStudio(E, styles = { 'aurora-glass': { name: 'Aurora Glass' }, 'comic-pop': { name: 'Comic Pop' } }) {
+  const dir = path.join(E.P.engineDir, 'studio'), tools = path.join(dir, 'tools');
+  for (const d of [tools, path.join(dir, 'engine'), path.join(dir, 'node_modules', 'playwright'), E.P.nodeDir]) fs.mkdirSync(d, { recursive: true });
+  fs.symlinkSync(NODE, path.join(E.P.nodeDir, 'node'));
+  fs.copyFileSync(path.join(FIX, 'fake-studio.mjs'), path.join(tools, 'studio.mjs'));
+  fs.copyFileSync(path.join(FIX, 'face-time.js'), path.join(dir, 'engine', 'face-time.js'));
+  fs.writeFileSync(path.join(dir, 'package.json'), '{"type":"module"}');
+  fs.writeFileSync(path.join(tools, 'fake-dir'), E.fakeDir);
+  for (const f of ['face.mjs', 'scenes.mjs']) fs.writeFileSync(path.join(tools, f), '');
+  fs.writeFileSync(path.join(dir, 'node_modules', 'playwright', 'package.json'), '{}');
+  for (const [id, st] of Object.entries(styles)) { fs.mkdirSync(path.join(dir, 'styles', id), { recursive: true }); fs.writeFileSync(path.join(dir, 'styles', id, 'style.json'), JSON.stringify(st)); }
+  const set = (o) => fs.writeFileSync(path.join(E.fakeDir, 'studio.json'), JSON.stringify(o));
+  set({});
+  return { set, calls: () => { try { return fs.readFileSync(path.join(E.fakeDir, 'studio-calls.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)); } catch { return []; } } };
+}

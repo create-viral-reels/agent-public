@@ -94,7 +94,8 @@ export async function startFakeServer(opts = {}) {
       const text = raw.toString('latin1');
       st.stt = (st.stt || []).concat({ key: req.headers['xi-api-key'], model: /name="model_id"\r\n\r\n(\w+)/.exec(text)?.[1], bytes: raw.length });
       if (st.sttRefuse && st.sttRefuse.includes(st.stt.at(-1).model)) return json(res, 422, { detail: { message: 'model not available' } });
-      return json(res, 200, { text: 'hello world', language_code: 'en' });
+      if (st.sttStatus) return json(res, st.sttStatus, { detail: 'no' });
+      return json(res, 200, st.sttAnswer || { text: 'hello world', language_code: 'en' });
     }
     if (!p.startsWith(P)) return err(res, 404, 'not_found');
     const sub = p.slice(P.length);

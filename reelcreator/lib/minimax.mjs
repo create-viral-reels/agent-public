@@ -25,7 +25,7 @@ export const MODEL_FOR_ALIAS = { opus: 'MiniMax-M3', sonnet: 'MiniMax-M3.1-Flash
 export const NOT_INSTALLED = 'MiniMax (mcode) is not installed on this Mac';
 export const HARD_GRACE_SEC = 60;
 const LIGHT = ['ask', 'repair', 'inspire'];
-export const MAX_STEPS = { ask: 1, repair: 1, inspire: 1, research: 60, studio: 400, template: 400, studio_edit: 300, hf_edit: 120 };
+export const MAX_STEPS = { ask: 1, repair: 1, inspire: 1, research: 60, studio: 400, template: 400, studio_edit: 300, studio_face: 300, hf_edit: 120 };
 const MAX_FILES = 9;   // mcode: max_attachments_count of the MiniMax models
 const COMMON_PATHS = ['.minimax-code/bin/mcode', '.local/bin/mcode', '.npm-global/bin/mcode'];
 const SYSTEM_PATHS = ['/opt/homebrew/bin/mcode', '/usr/local/bin/mcode'];
@@ -107,6 +107,10 @@ export function guardText(spec) {
         + '`node studio/tools/studio.mjs stills ...`, `node studio/tools/studio.mjs check ...`, `node studio/tools/studio.mjs scenes ...`'
         + (spec.animation ? ', `node studio/tools/studio.mjs animation check|stills|render ...`' : '')
         + '. Never render, mix or export the reel, and never record a voice: the agent does that.';
+    case 'studio_face':
+      return `${base} Write or edit files only in videos/reel/scenes/ and the files videos/reel/post.json and videos/reel/project.css. Do not use the web. `
+        + 'Run only these shell commands: `node studio/tools/studio.mjs stills ...`, `node studio/tools/studio.mjs face check ...`, '
+        + '`node studio/tools/studio.mjs icons ...`. Never render, mix or export the reel: the agent does that.';
     case 'hf_edit':
       return `${base} Write or edit files only under edit/work/. Do not use the web. Run no shell commands.`;
     case 'template':

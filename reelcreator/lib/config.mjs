@@ -8,6 +8,7 @@ export const MIN_NODE = [22, 13];
 export const SLOTS = { render: 1, claude: 2, login: 1 };
 export const JOB_SLOT = {
   render: 'render', inspire: 'claude', research: 'claude', claude_ask: 'claude',
+  face_prepare: 'render',        // a face video: the clean copy, the words, the face track, the cuts: lib/jobs/face_prepare.mjs
   claude_login: 'login', claude_logout: 'login', render_import: 'login',
   hf_render: 'render', motion_preview: 'render',   // HyperFrames (second renderer): lib/jobs/hf_render.mjs
   carousel_render: 'render',   // carousels: lib/jobs/carousel_render.mjs
@@ -40,12 +41,15 @@ export function paths(env = process.env) {
     cvrHf: path.join(root, 'bin', 'cvr-hf'),                    // HyperFrames CLI wrapper (setup.sh write_hf_wrapper)
     hfDir: path.join(root, 'runtime', 'hyperframes'),
     engineDir: path.join(root, 'engine'),
+    whisperBin: path.join(root, 'runtime', 'whisper', 'bin', 'whisper-cli'),   // setup.sh install_whisper
+    modelsDir: env.STUDIO_MODELS_DIR || path.join(os.homedir(), 'Library', 'Application Support', 'CVR Studio', 'models'),   // the speech models: the folder of the engine
     legacyJobsDir: path.join(root, 'state', 'jobs'),
     workspace: path.join(root, 'workspace'),
     claudeHome: path.join(root, 'claude-home'),
     stateDir,
     dbFile: path.join(stateDir, 'reelcreator.db'),
     jobsDir: path.join(stateDir, 'jobs'),
+    faceCache: path.join(stateDir, 'face-cache'),               // clips of face videos, 24 h (lib/jobs/face_common.mjs)
     shimDir: path.join(stateDir, 'shims'),
     logDir,
     logFile: path.join(logDir, 'reelcreator.log'),
@@ -81,6 +85,10 @@ export function tunables(env = process.env) {
     cancelWaitMs: num(env.RC_CANCEL_WAIT_MS, 5000),             // a cancelled job's handler gets this long to stop, then the job ends anyway
     stopGraceMs: num(env.RC_STOP_GRACE_MS, 20_000),             // on SIGTERM: time a running job gets to finish (plist ExitTimeOut 45 s)
     pruneEveryMs: num(env.RC_PRUNE_EVERY_MS, 60_000),
+    faceCacheTtlMs: num(env.RC_FACE_CACHE_TTL_MS, 24 * 3600_000),
+    faceMinDiskGb: num(env.RC_FACE_MIN_DISK_GB, 5),             // free disk that a face job needs
+    faceTimeoutMs: num(env.RC_FACE_TIMEOUT_MS, 20 * 60_000),    // face_prepare: the limit of the server
+    speechModels: env.RC_SPEECH_MODELS ? JSON.parse(env.RC_SPEECH_MODELS) : undefined,   // tests: other models than lib/jobs/speech_models.mjs
     workDirTtlMs: num(env.RC_WORKDIR_TTL_MS, 24 * 3600_000),
     keepUploadFailedMs: num(env.RC_KEEP_UPLOAD_FAILED_MS, 7 * 24 * 3600_000),   // a reel that failed only at upload: kept for a Retry
     serverRetryMs: num(env.RC_SERVER_RETRY_MS ?? env.RC_UPLOAD_RETRY_MS, 15 * 60_000),   // a down server is waited out this long (lib/retry.mjs)
@@ -92,6 +100,7 @@ export function tunables(env = process.env) {
     hfCheckTimeoutMs: num(env.RC_HF_CHECK_TIMEOUT_MS, 6 * 60_000),
     renderWorkers: env.RC_RENDER_WORKERS ? Math.max(1, Math.min(8, +env.RC_RENDER_WORKERS | 0)) : null,
     ffTimeoutMs: num(env.RC_FF_TIMEOUT_MS, 300_000),
+    sttRetryMs: env.RC_STT_RETRY_MS ? num(env.RC_STT_RETRY_MS, 2000) : undefined,
     sttTimeoutMs: num(env.RC_STT_TIMEOUT_MS, 180_000),
     elevenApi: (env.RC_ELEVENLABS_API || 'https://api.elevenlabs.io').replace(/\/+$/, ''),
     progressMinMs: num(env.RC_PROGRESS_MIN_MS, 1000),

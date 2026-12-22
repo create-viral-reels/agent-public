@@ -56,6 +56,7 @@ approval page; once approved the agent runs at login and restarts if it crashes.
 bash setup.sh status                  # what is installed, versions, pairing, LaunchAgents
 bash setup.sh reelcreator status      # agent CLI: pair | run | status | doctor | unpair | logs
 bash setup.sh hyperframes-install     # HyperFrames only (also part of install)
+bash setup.sh whisper-install         # the free speech-to-text program only (also part of install)
 bash setup.sh reelcreator-uninstall   # unpair and remove the agent
 bash setup.sh uninstall               # remove the whole runtime folder
 ```
@@ -83,6 +84,24 @@ The 52 reel templates come from the CVR Studio engine in the SaaS repo (`engine/
   The ElevenLabs key goes only to the voice step, never to Claude.
 - **Limits**: themes, overrides and the logo mark do not apply to templates.
 - **3D**: `3d-story` needs Blender. The agent reports it in its styles only when Blender is installed.
+
+## Face videos and the quality check
+
+- **`face_prepare`** (`lib/jobs/face_prepare.mjs`): gets the clip of the user, then runs `studio face prepare` one step
+  at a time. The steps are normalize, sound, words, face and cuts. The words come from ElevenLabs when there is a key,
+  or from `whisper-cli` on this Mac. The first offline use downloads the speech model
+  (574 MB). The first English clip also downloads the small model (488 MB), which finds missed words. A download that
+  stops continues at the next try (`lib/jobs/speech_models.mjs`).
+- **A face reel** (`lib/jobs/face_render.mjs`): the voice stays in the clip, so there is no speech request. Claude writes
+  only `scenes/`, `post.json` and `project.css`. The agent puts back each guarded file that Claude changes.
+- **The quality check** (`lib/jobs/quality.mjs`) runs on each Studio reel that is not a draft: a check, the automatic
+  repairs, then 2 Claude rounds at most. The gate `enforce` sends only a preview of a reel that did not pass. A check
+  that did not run is not a pass.
+- **"Change style" and "Correct it"** (`lib/jobs/restyle.mjs`): the sha256 of the voice file must stay the same, or the job fails.
+- **Private files**: the job folder goes away after success, failure and cancel. `state/face-cache/` keeps a clip for
+  24 hours. A cancel deletes it immediately.
+
+`whisper-cli` is version 1.8.3 with a fixed sha256, in `runtime/whisper`. It needs macOS 14. Without it, a face video needs an ElevenLabs key.
 
 ## Tests
 

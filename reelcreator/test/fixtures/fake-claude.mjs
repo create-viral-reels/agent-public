@@ -1,5 +1,5 @@
 // Fake `cvr-claude` for tests. FAKE_DIR (baked into the wrapper) holds config.json, auth.json and calls.jsonl.
-// config: {replies:[{text, say, error, exitCode, hang, events:[stream-json events to replay]}], goodCode}
+// config: {keepPrompts, replies:[{text, write, say, error, exitCode, hang, events:[stream-json events to replay]}], goodCode}
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
@@ -56,7 +56,9 @@ if (args[0] === '--version') {
   const calls = (() => { try { return fs.readFileSync(path.join(DIR, 'calls.jsonl'), 'utf8').split('\n').filter((l) => l.includes('"kind":"run"')).length; } catch { return 0; } })();
   const replies = cfg.replies || [{}];
   const r = replies[Math.min(calls, replies.length - 1)] || {};
-  record({ kind: 'run', promptLen: prompt.length, promptHead: prompt.slice(0, 40) });
+  record({ kind: 'run', promptLen: prompt.length, promptHead: prompt.slice(0, 40), ...(cfg.keepPrompts ? { prompt } : {}) });
+  // a reply with `write` {path: text} changes files in the workspace, as a real run does
+  for (const [f, text] of Object.entries(r.write || {})) { fs.mkdirSync(path.dirname(path.resolve(f)), { recursive: true }); fs.writeFileSync(path.resolve(f), text); }
   const model = args[args.indexOf('--model') + 1];
   const full = { opus: 'claude-opus-4-5', sonnet: 'claude-sonnet-4-5', haiku: 'claude-haiku-4-5' }[model] || model;
   // a reply with `usage` reports tokens the way the real CLI does (snake_case usage + total_cost_usd)
