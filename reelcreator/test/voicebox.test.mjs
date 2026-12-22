@@ -41,14 +41,14 @@ const DOWN = 'http://127.0.0.1:9';
 test('voicebox detect: missing, install state from setup.sh, installed + running with voices (kept for later)', async () => {
   const E = makeEnv(); const env = { CVR_VOICEBOX_APP: path.join(E.root, 'none.app'), CVR_VOICEBOX_BASE: DOWN };
   try {
-    assert.deepEqual(await VB.voiceboxInfo(E.P, env), { installed: false, running: false, version: null, state: 'missing', reason: null, voices: [] });
+    assert.deepEqual(await VB.voiceboxInfo(E.P, env), { installed: false, running: false, version: null, state: 'missing', reason: null, voices: [], preview: false });
     fs.mkdirSync(path.join(E.P.root, 'state'), { recursive: true });
     fs.writeFileSync(path.join(E.P.root, 'state', 'voicebox.json'), JSON.stringify({ state: 'failed', reason: 'checksum mismatch', version: '0.7.3' }));
     const f = await VB.voiceboxInfo(E.P, env); assert.equal(f.state, 'failed'); assert.equal(f.reason, 'checksum mismatch');
     const app = fakeApp(E.root), api = await fakeApi();
     try {
       const on = await VB.voiceboxInfo(E.P, { CVR_VOICEBOX_APP: app, CVR_VOICEBOX_BASE: api.url });
-      assert.equal(on.installed, true); assert.equal(on.running, true); assert.equal(on.version, '0.7.3'); assert.equal(on.state, 'ready'); assert.equal(on.reason, null);
+      assert.equal(on.installed, true); assert.equal(on.preview, true); assert.equal(on.running, true); assert.equal(on.version, '0.7.3'); assert.equal(on.state, 'ready'); assert.equal(on.reason, null);
       assert.deepEqual(on.voices.map(v => v.id), ['kokoro:hf_alpha', 'p-1']);
       // not running: the voices seen last time stay in the caps
       const off = await VB.voiceboxInfo(E.P, { CVR_VOICEBOX_APP: app, CVR_VOICEBOX_BASE: DOWN });
@@ -63,7 +63,7 @@ test('voicebox caps: collectCaps reports caps.voice.voicebox', async () => {
   process.env.CVR_VOICEBOX_APP = path.join(E.root, 'none.app'); process.env.CVR_VOICEBOX_BASE = DOWN;
   try {
     const caps = await collectCaps(E.P);
-    assert.deepEqual(caps.voice, { voicebox: { installed: false, running: false, version: null, state: 'missing', reason: null, voices: [] } });
+    assert.deepEqual(caps.voice, { voicebox: { installed: false, running: false, version: null, state: 'missing', reason: null, voices: [], preview: false } });
   } finally {
     for (const [k, v] of [['CVR_VOICEBOX_APP', old.a], ['CVR_VOICEBOX_BASE', old.b]]) { if (v == null) delete process.env[k]; else process.env[k] = v; }
     E.cleanup();

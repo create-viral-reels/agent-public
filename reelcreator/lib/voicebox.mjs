@@ -74,7 +74,8 @@ export async function voiceboxInfo(P, env = process.env, opts = {}) {
   let voices = savedVoices(P);
   if (running) { try { voices = await fetchVoices(P, env, opts); } catch { /* keep the saved list */ } }
   const state = app ? 'ready' : st && st.state !== 'ready' ? st.state : 'missing';
-  return { installed: !!app, running, version: app ? appVersion(app) : null, state, reason: !app && st ? st.reason : null, voices };
+  // preview: this agent makes voice samples (job voice_preview, lib/jobs/voice_preview.mjs)
+  return { installed: !!app, running, version: app ? appVersion(app) : null, state, reason: !app && st ? st.reason : null, voices, preview: !!app };
 }
 
 /**
@@ -122,4 +123,84 @@ async function stopServer(child, env, { fetchImpl, sleep }) {
   try { await fetchImpl(base(env) + '/shutdown', { method: 'POST', signal: AbortSignal.timeout(3000) }); } catch { /* use the signal */ }
   for (let i = 0; i < 10 && child.exitCode == null && child.signalCode == null; i++) await sleep(300);
   if (child.exitCode == null && child.signalCode == null) { try { child.kill('SIGTERM'); } catch { /* gone */ } }
+}
+
+// ── shared use of the server: a render's voice step and voice samples can use it at the same time ──────────────────
+// The first user starts the server (when it is not open); the last one stops it, only when the agent started it.
+const shared = { users: 0, up: null, vb: null, tags: new Map() };
+
+/** Use the Voicebox server: {release()}. tag: 'render' or 'preview' (see users()). opts as ensureRunning. */
+export async function hold(P, { tag = 'job', ensure = ensureRunning, ...opts } = {}) {
+  shared.users++;
+  shared.tags.set(tag, (shared.tags.get(tag) || 0) + 1);
+  let done = false;
+  const release = async () => {
+    if (done) return; done = true;
+    shared.users--; shared.tags.set(tag, Math.max(0, (shared.tags.get(tag) || 1) - 1));
+    if (shared.users === 0) {
+      const vb = shared.vb; shared.vb = null; shared.up = null;
+      if (vb && vb.started) await vb.stop().catch(() => {});
+    }
+  };
+  try {
+    if (!shared.up) shared.up = ensure(P, opts).then((vb) => { shared.vb = vb; return vb; });
+    await shared.up;
+  } catch (e) {
+    shared.up = null;
+    await release();
+    throw e;
+  }
+  return { release };
+}
+/** How many jobs use the server now, by tag ({render: 1, preview: 0, ...}). */
+export const users = () => Object.fromEntries(shared.tags);
+export function resetShared() { shared.users = 0; shared.up = null; shared.vb = null; shared.tags.clear(); }
+
+// ── voice samples (lib/jobs/voice_preview.mjs) ─────────────────────────────────────────────────────────────────────
+async function vcall(env, p, { method = 'GET', body, raw = false, timeoutMs = 120_000, fetchImpl = fetch } = {}) {
+  let r;
+  try {
+    r = await fetchImpl(base(env) + p, { method, headers: body ? { 'Content-Type': 'application/json' } : undefined, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(timeoutMs) });
+  } catch (e) { throw new Error(e && e.name === 'TimeoutError' ? `Voicebox did not answer in ${Math.round(timeoutMs / 1000)} s` : 'Voicebox is not running on this Mac.'); }
+  if (!r.ok) {
+    const t = (await r.text().catch(() => '')).slice(0, 600); let m = t;
+    try { const j = JSON.parse(t); m = (j.error && j.error.message) || (typeof j.detail === 'string' ? j.detail : JSON.stringify(j.detail || j)); } catch { /* text */ }
+    const e = new Error(`Voicebox answered ${r.status}: ${String(m).slice(0, 300)}`); e.status = r.status; throw e;
+  }
+  return raw ? Buffer.from(await r.arrayBuffer()) : r.json();
+}
+
+/** Make sure the voice model of an engine is downloaded (Voicebox fetches it once). onDownload(name, mb) is told. */
+export async function ensureModel(engine, { env = process.env, fetchImpl = fetch, onDownload = () => {}, timeoutMs = 45 * 60_000, every = 3000, sleep = (ms) => new Promise(r => setTimeout(r, ms)) } = {}) {
+  if (!engine) return null;
+  const list = async () => {
+    let r; try { r = await vcall(env, '/models/status', { timeoutMs: 30_000, fetchImpl }); } catch (e) { if (e.status === 404) return []; throw e; }
+    return (Array.isArray(r.models) ? r.models : []).filter(m => m && m.engine === engine && !/^whisper/.test(String(m.model_name)));
+  };
+  let ms = await list();
+  if (!ms.length) return null;
+  const have = ms.find(m => m.downloaded); if (have) return { model: have.model_name, downloaded: false };
+  const pick = ms.find(m => m.available !== false) || ms[0];
+  if (pick.available === false) throw new Error(`Voicebox cannot use ${pick.display_name || pick.model_name} on this Mac: ${pick.unavailable_reason || 'not available'}`);
+  onDownload(pick.display_name || pick.model_name, pick.size_mb ? Math.round(pick.size_mb) : null);
+  if (!pick.downloading) await vcall(env, '/models/download', { method: 'POST', body: { model_name: pick.model_name }, timeoutMs: 30_000, fetchImpl });
+  const t0 = Date.now(); let idle = 0, retried = false;
+  while (Date.now() - t0 < timeoutMs) {
+    await sleep(every);
+    ms = await list(); const m = ms.find(x => x.model_name === pick.model_name);
+    if (m && m.downloaded) return { model: pick.model_name, downloaded: true };
+    idle = m && !m.downloading ? idle + 1 : 0;
+    if (idle >= 5) {
+      if (retried) throw new Error(`Voicebox could not download ${pick.display_name || pick.model_name}. Check the internet connection of this Mac.`);
+      retried = true; idle = 0; await vcall(env, '/models/download', { method: 'POST', body: { model_name: pick.model_name }, timeoutMs: 30_000, fetchImpl });
+    }
+  }
+  throw new Error(`The Voicebox voice model did not finish downloading in ${Math.round(timeoutMs / 60000)} minutes.`);
+}
+
+/** Speak text with a voice: WAV bytes (OpenAI-compatible POST /v1/audio/speech of the local server). */
+export async function speak(text, voice, { env = process.env, fetchImpl = fetch, timeoutMs = 5 * 60_000 } = {}) {
+  const buf = await vcall(env, '/v1/audio/speech', { method: 'POST', body: { model: 'tts-1', input: text, voice, response_format: 'wav', speed: 1 }, raw: true, timeoutMs, fetchImpl });
+  if (buf.length < 100) throw new Error('Voicebox gave back no audio.');
+  return buf;
 }

@@ -108,7 +108,7 @@ export function blenderStatus({ home = os.homedir(), cpu } = {}) {
 // 3d-story and cvr-film (Blender HD 3D): lib/flags.mjs. False hides them everywhere (caps) and refuses their jobs.
 export { STUDIO_3D_ENABLED } from '../flags.mjs';
 import { STUDIO_3D_ENABLED } from '../flags.mjs';
-import { ensureRunning as voiceboxUp, base as voiceboxBase } from '../voicebox.mjs';
+import { ensureRunning as voiceboxUp, hold as voiceboxHold, base as voiceboxBase } from '../voicebox.mjs';
 const needsBlender = (st) => !!(st && st.requires && st.requires.blender);
 // shots: Claude renders them fast (draft) to build the reel; the agent renders them again in HD before the final render
 const SHOT_NAME = /^[a-z0-9][a-z0-9-]{0,40}$/;
@@ -490,13 +490,14 @@ async function studio(ctx, ws, args, { extra = {}, timeoutMs, label } = {}) {
  *  after the step when the job started it. ctx.voicebox ({ensureRunning}) exists for tests. */
 export async function runVoice(ctx, ws, plan, { timeoutMs } = {}) {
   if (!plan.voicebox) return studio(ctx, ws, plan.args, { extra: plan.env, timeoutMs, label: 'voice' });
-  const up = (ctx.voicebox && ctx.voicebox.ensureRunning) || voiceboxUp;
-  let vb;
-  try { vb = await up(ctx.P, { log: ctx.log || (() => {}) }); }
+  // shared with voice samples (voice_preview): the server stops after the last user, only when the agent started it
+  const ensure = (ctx.voicebox && ctx.voicebox.ensureRunning) || voiceboxUp;
+  let h;
+  try { h = await voiceboxHold(ctx.P, { tag: 'render', ensure, log: ctx.log || (() => {}) }); }
   catch (e) { throw new JobError('unavailable', String(e.message || e).slice(0, 400), { retryable: false }); }
   try {
     return await studio(ctx, ws, plan.args, { extra: { ...plan.env, STUDIO_VOICEBOX_BASE: voiceboxBase() }, timeoutMs, label: 'voice' });
-  } finally { if (vb.started) await vb.stop().catch(() => {}); }
+  } finally { await h.release(); }
 }
 
 export async function run(ctx) {

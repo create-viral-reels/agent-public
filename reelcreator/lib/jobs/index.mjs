@@ -21,6 +21,7 @@ import * as kitDraw from './kit_draw.mjs';
 import * as templateCreate from './template_create.mjs';
 import * as reelTranscode from './reel_transcode.mjs';
 import * as reelStrip from './reel_strip.mjs';
+import * as voicePreview from './voice_preview.mjs';
 
 export const HANDLERS = {
   claude_ask: { run: claudeAsk.run },
@@ -37,6 +38,7 @@ export const HANDLERS = {
   template_create: { run: templateCreate.run },    // a new template: Claude preset template + `studio check|demo`
   reel_transcode: { run: reelTranscode.run, resume: reelTranscode.resume },   // "Make small copy" of an old reel (ffmpeg)
   reel_strip: { run: reelStrip.run, resume: reelStrip.resume },   // the frame strip of an old reel (ffmpeg; reel edit)
+  voice_preview: { run: voicePreview.run },   // Voicebox voice samples (a restart makes them again: they are short)
 };
 
 export const MAX_LOG_LINES = 2000;   // per job run (contract §4.4)
@@ -230,6 +232,7 @@ export class Runner {
         entry.codeWaiter = (code) => { clearTimeout(timer); entry.codeWaiter = null; resolve(code); };
       })),
       authCheck: () => self.refreshClaude ? self.refreshClaude() : null,
+      renderBusy: () => self.counts().render > 0,   // voice_preview: a batch stops when a render runs
       claudeChanged: (st) => self.onClaudeStatus && self.onClaudeStatus(st),
     };
     return ctx;
