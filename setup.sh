@@ -19,6 +19,7 @@
 #   setup.sh serve-install                     run it as a per-user LaunchAgent (starts at login, restarts on crash)
 #   setup.sh serve-uninstall                   stop and remove the LaunchAgent
 #   setup.sh uninstall [--yes]                 delete ROOT only (removes the LaunchAgents first)
+#   setup.sh voicebox-install                  Voicebox only (the free voice on this Mac): the pinned app, sha256 checked
 #   setup.sh hyperframes-install               HyperFrames (second renderer) only: pinned CLI, its Chrome, GSAP and
 #                                              fonts under ROOT/runtime/hyperframes, ROOT/bin/cvr-hf; idempotent
 #                                              (also run by install and reelcreator-install)
@@ -64,6 +65,16 @@ HF_VERSION="0.10.46"
 HF_NODE_MIN="22.19.0"
 HF_GSAP_VERSION="3.15.0"      # the GSAP build hyperframes $HF_VERSION vendors (dist/vendor/npm/gsap@<v>)
 
+# Voicebox (free open-source voice studio, https://voicebox.sh, github.com/jamiepine/voicebox; MIT source, the app
+# bundles GPL-3.0 parts; personal use). The "Voicebox (on your Mac)" voice. Installed with the agent (install), the
+# app only: its voice models download inside Voicebox on first use. The agent starts its server for a voice job.
+VOICEBOX_VERSION="0.7.3"
+VOICEBOX_BASE_URL="https://github.com/jamiepine/voicebox/releases/download/v$VOICEBOX_VERSION"
+VOICEBOX_SHA256_arm64="dd8f547f2f14c2459f129a120984fb6ec66cc23f1a04f59049c8a267666c4c17"
+VOICEBOX_TEAM_ID="YB4V2VA9YY"  # the Developer ID team that signs Voicebox.app (sh.voicebox.app)
+VOICEBOX_SHA256_x64="79404ac78eb2384a94e8f8fe973649ec2d53d9fead8bb0235502ead75ebc2706"
+VOICEBOX_MB=2600              # free disk needed: the download, the unpacked app and a first voice model
+
 SKILL_NAME="create-viral-reels"
 
 # ---------------------------------------------------------------- paths
@@ -93,6 +104,7 @@ RC_DB="$RC_STATE/reelcreator.db"
 RC_LOGS="$HOME/Library/Logs/CreateViralReels"
 RC_NODE_MIN="22.13.0"
 HF_DIR="$RUNTIME/hyperframes"
+VOICEBOX_DIR="$RUNTIME/voicebox"
 
 # Sources shipped next to this script in the repo (panel/agent/setup.sh -> panel/engine, panel/agent/skills).
 # The engine lives in the SaaS repo (create-viral-reels/saas, folder engine/). It is found, in order, at
@@ -893,6 +905,8 @@ cmd_reelcreator_install() {
   write_wrappers
   step "HyperFrames (second renderer)"
   install_hyperframes
+  step "Voicebox (free voice on this Mac)"
+  install_voicebox "$(detect_arch)"
 
   local pinfo id cur
   pinfo="$(rc_paired_info)"; id="${pinfo%%	*}"; cur="$(norm_url "${pinfo#*	}")"
@@ -1034,6 +1048,66 @@ install_3d() {
   esac
 }
 
+# ---------------------------------------------------------------- Voicebox (agent lib/voicebox.mjs reads the state)
+# voicebox_state <installing|ready|failed|skipped> [reason]: STATE/voicebox.json, shown in the panel
+voicebox_state() {
+  local st="$1" why="${2:-}"
+  mkdir -p "$STATE"
+  why="$(printf '%s' "$why" | tr -d '"\\' | tr '\n\t' '  ' | cut -c1-280)"
+  printf '{"state":"%s","reason":"%s","version":"%s","at":"%s"}\n' "$st" "$why" "$VOICEBOX_VERSION" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$STATE/voicebox.json"
+}
+voicebox_fail() { voicebox_state failed "$1"; warn "Voicebox: $1 (reels still work with ElevenLabs or the system voice; run install again to retry)"; rm -rf "$VOICEBOX_DIR.new" "$TMP/voicebox.tar.gz.part"; return 0; }
+voicebox_app_version() { /usr/bin/plutil -extract CFBundleShortVersionString raw "$1/Contents/Info.plist" 2>/dev/null || true; }
+
+# install_voicebox <arch>: the pinned Voicebox.app into RUNTIME/voicebox (sha256 checked). Never stops the install:
+# a failure is written to STATE/voicebox.json with its reason. CVR_SKIP_VOICEBOX=1 skips it.
+# CVR_VOICEBOX_TARBALL / CVR_VOICEBOX_SHA256 (a local file and its sha256) exist for tests.
+install_voicebox() {
+  local arch="$1" want url app="$VOICEBOX_DIR/Voicebox.app" cur free
+  if [ "${CVR_SKIP_VOICEBOX:-0}" = "1" ]; then voicebox_state skipped "turned off (CVR_SKIP_VOICEBOX=1)"; info "Voicebox skipped (CVR_SKIP_VOICEBOX=1)"; return 0; fi
+  cur="$(voicebox_app_version "$app")"
+  if [ -x "$app/Contents/MacOS/voicebox-server" ] && [ "$cur" = "$VOICEBOX_VERSION" ]; then
+    voicebox_state ready; ok "Voicebox $cur (already installed)"; return 0
+  fi
+  eval "want=\${CVR_VOICEBOX_SHA256:-\$VOICEBOX_SHA256_$arch}"
+  case "$want" in [0-9a-f][0-9a-f][0-9a-f][0-9a-f]*) ;; *) voicebox_fail "no pinned checksum for this Mac ($arch)"; return 0 ;; esac
+  free="$(df -m "$ROOT" 2>/dev/null | awk 'NR==2{print $4}')"
+  if [ -n "$free" ] && [ "$free" -lt "$VOICEBOX_MB" ]; then voicebox_fail "not enough free disk (${free} MB free, about $VOICEBOX_MB MB needed)"; return 0; fi
+  voicebox_state installing
+  mkdir -p "$TMP" "$RUNTIME"
+  local part="$TMP/voicebox.tar.gz.part"
+  if [ -n "${CVR_VOICEBOX_TARBALL:-}" ]; then
+    cp -f "$CVR_VOICEBOX_TARBALL" "$part" || { voicebox_fail "test tarball missing"; return 0; }
+  else
+    if [ "$arch" = arm64 ]; then url="$VOICEBOX_BASE_URL/Voicebox_aarch64.app.tar.gz"; else url="$VOICEBOX_BASE_URL/Voicebox_x64.app.tar.gz"; fi
+    info "downloading Voicebox $VOICEBOX_VERSION ($arch, about 600 MB)"
+    curl -fL --retry 3 --proto '=https' --tlsv1.2 -sS -o "$part" "$url" || { voicebox_fail "the download failed ($url)"; return 0; }
+  fi
+  local got; got="$(sha256_of "$part")"
+  [ "$got" = "$want" ] || { voicebox_fail "checksum mismatch (expected $want, got $got)"; return 0; }
+  rm -rf "$VOICEBOX_DIR.new"; mkdir -p "$VOICEBOX_DIR.new"
+  tar -xzf "$part" -C "$VOICEBOX_DIR.new" || { voicebox_fail "the download does not unpack"; return 0; }
+  rm -f "$part"
+  [ -x "$VOICEBOX_DIR.new/Voicebox.app/Contents/MacOS/voicebox-server" ] || { voicebox_fail "voicebox-server is missing from the app"; return 0; }
+  if [ -z "${CVR_VOICEBOX_SHA256:-}" ]; then   # the real app (not a test fake): its Developer ID signature
+    local team
+    codesign -v "$VOICEBOX_DIR.new/Voicebox.app" 2>/dev/null || { voicebox_fail "the app signature is not valid"; return 0; }
+    team="$(codesign -dv "$VOICEBOX_DIR.new/Voicebox.app" 2>&1 | awk -F= '/^TeamIdentifier=/{print $2}')"
+    [ "$team" = "$VOICEBOX_TEAM_ID" ] || { voicebox_fail "the app is signed by an unexpected team ($team)"; return 0; }
+  fi
+  xattr -dr com.apple.quarantine "$VOICEBOX_DIR.new/Voicebox.app" 2>/dev/null || true
+  rm -rf "$VOICEBOX_DIR"; mv "$VOICEBOX_DIR.new" "$VOICEBOX_DIR"
+  voicebox_state ready
+  ok "Voicebox $(voicebox_app_version "$app") -> $VOICEBOX_DIR (sha256 + Developer ID $VOICEBOX_TEAM_ID verified; voice models download on first use)"
+}
+
+cmd_voicebox_install() {
+  preflight
+  mkdir -p "$STATE" "$TMP" "$RUNTIME"
+  step "Voicebox $VOICEBOX_VERSION -> $VOICEBOX_DIR"
+  install_voicebox "$(detect_arch)"
+}
+
 cmd_install() {
   local edir="" eurl="" esum="" with3d=0
   while [ $# -gt 0 ]; do
@@ -1061,6 +1135,8 @@ cmd_install() {
   install_skill
   step "HyperFrames (second renderer)"
   install_hyperframes
+  step "Voicebox (free voice on this Mac)"
+  install_voicebox "$(detect_arch)"
   if [ "$with3d" -eq 1 ]; then
     step "Blender HD 3D (3d-story)"
     install_3d
@@ -1096,6 +1172,9 @@ cmd_status() {
   fi
   if [ -f "$SKILL_DST/SKILL.md" ]; then info "skill:   $SKILL_NAME installed (claude-home/skills)"; else info "skill:   missing"; fi
   if [ -f "$STATE/elevenlabs.key" ]; then info "ElevenLabs key: set (state/elevenlabs.key)"; else info "ElevenLabs key: not set (reels render without voice)"; fi
+  v="$(voicebox_app_version "$VOICEBOX_DIR/Voicebox.app")"
+  if [ -n "$v" ]; then info "Voicebox: $v ($VOICEBOX_DIR)"
+  else info "Voicebox: $(sed -n 's/.*"state":"\([a-z]*\)".*"reason":"\([^"]*\)".*/\1 \2/p' "$STATE/voicebox.json" 2>/dev/null || echo 'not installed')"; fi
   v=""
   local d
   for d in "$PW_DIR"/chromium*; do [ -d "$d" ] && v="$v${d##*/} "; done
@@ -1189,11 +1268,12 @@ main() {
     reelcreator-uninstall) preflight; cmd_reelcreator_uninstall ;;
     reelcreator) cmd_reelcreator "$@" ;;
     hyperframes-install) cmd_hyperframes_install ;;
+    voicebox-install)    cmd_voicebox_install ;;
     hf)        [ -x "$BIN/cvr-hf" ] || die "HyperFrames is not installed; run: $0 hyperframes-install"; exec "$BIN/cvr-hf" "$@" ;;
     pair)        cmd_reelcreator pair "$@" ;;
     library-dir) cmd_library_dir "$@" ;;
-    ""|-h|--help|help) sed -n '2,37p' "$0" | sed 's/^# \{0,1\}//' ;;
-    *) die "unknown command: $cmd (install|status|claude|reel|serve|serve-install|serve-uninstall|uninstall|reelcreator-install|reelcreator-uninstall|reelcreator|pair|library-dir|hyperframes-install|hf)" ;;
+    ""|-h|--help|help) sed -n '2,38p' "$0" | sed 's/^# \{0,1\}//' ;;
+    *) die "unknown command: $cmd (install|status|claude|reel|serve|serve-install|serve-uninstall|uninstall|reelcreator-install|reelcreator-uninstall|reelcreator|pair|library-dir|hyperframes-install|voicebox-install|hf)" ;;
   esac
 }
 

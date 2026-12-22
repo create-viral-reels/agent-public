@@ -108,6 +108,7 @@ export function blenderStatus({ home = os.homedir(), cpu } = {}) {
 // 3d-story and cvr-film (Blender HD 3D): lib/flags.mjs. False hides them everywhere (caps) and refuses their jobs.
 export { STUDIO_3D_ENABLED } from '../flags.mjs';
 import { STUDIO_3D_ENABLED } from '../flags.mjs';
+import { ensureRunning as voiceboxUp, base as voiceboxBase } from '../voicebox.mjs';
 const needsBlender = (st) => !!(st && st.requires && st.requires.blender);
 // shots: Claude renders them fast (draft) to build the reel; the agent renders them again in HD before the final render
 const SHOT_NAME = /^[a-z0-9][a-z0-9-]{0,40}$/;
@@ -138,10 +139,22 @@ export function studioArgs(d) {
   const model = d.model == null || d.model === '' ? 'opus' : d.model;
   if (!['opus', 'sonnet', 'haiku'].includes(model)) throw bad('model must be opus, sonnet or haiku');
   const theme = d.theme && typeof d.theme === 'object' && !Array.isArray(d.theme) && d.theme.base ? { base: d.theme.base } : null;
-  return { style: d.style, lang: LANGS[lang], lenSec, voiceId, title: sanitizeTitle(d.title), brand: cleanBrand(d.brand), model, draft: d.draft === true, theme };
+  // the voice provider of the project (Project settings → Voice): voicebox (on this Mac) or system; absent: ElevenLabs
+  let voiceProvider = null, voiceboxVoice = null;
+  if (d.voiceProvider != null && d.voiceProvider !== '') {
+    if (!['voicebox', 'system'].includes(d.voiceProvider)) throw bad('voiceProvider must be voicebox or system');
+    voiceProvider = d.voiceProvider;
+  }
+  if (d.voiceboxVoice != null && d.voiceboxVoice !== '') {
+    if (typeof d.voiceboxVoice !== 'string' || !VOICEBOX_VOICE.test(d.voiceboxVoice)) throw bad('invalid voiceboxVoice');
+    voiceboxVoice = d.voiceboxVoice;
+  }
+  return { style: d.style, lang: LANGS[lang], lenSec, voiceId, voiceProvider, voiceboxVoice, title: sanitizeTitle(d.title), brand: cleanBrand(d.brand), model, draft: d.draft === true, theme };
 }
 
 // ── Voice options (docs/STUDIO-FEATURES-PLAN.md, engine guides/voice.md) ───────────────────────────────────────────
+// a Voicebox voice: a preset "<engine>:<voice>" (kokoro:hf_alpha), a profile id (uuid) or a profile name
+export const VOICEBOX_VOICE = /^[A-Za-z0-9][A-Za-z0-9 _.:'-]{0,79}$/;
 export const MODEL_SIZE = 'about 470 MB';   // the offline speech model (engine tools/lib/offline-stt.mjs SIZE)
 const REC_EXTS = ['mp3', 'm4a', 'wav', 'webm', 'aac', 'mp4', 'mov'];   // webm: a recording made in the browser
 
@@ -181,6 +194,8 @@ export async function fetchRecording(recording, dir, { signal, fetchFile = fetch
  *   system      a draft with "Free draft voice" on: voice --provider system (no key, no credits)
  *   file        the user's recording: ElevenLabs speech-to-text with a key, else the local speech model
  *               (--stt local, plus --allow-download only with "Allow offline speech model download")
+ *   voicebox    Project settings voice "Voicebox (on your Mac)": voice --provider voicebox (free, no key)
+ *   system      also when the project picked "System voice" (a draft voice: the export says --draft)
  *   elevenlabs  a voice id and a key: the usual paid voice
  */
 export function voicePlan(a, { key = '', options = {}, recording = null, audioFile = null } = {}) {
@@ -190,6 +205,8 @@ export function voicePlan(a, { key = '', options = {}, recording = null, audioFi
     if (key) return { kind: 'file', args: ['voice', NAME, '--provider', 'file', '--audio', audioFile, ...lang], env: { ELEVENLABS_API_KEY: key }, draft: false };
     return { kind: 'file', args: ['voice', NAME, '--provider', 'file', '--audio', audioFile, '--stt', 'local', ...lang, ...(options.offlineDownload ? ['--allow-download'] : [])], env: {}, draft: false, offline: true };
   }
+  if (a.voiceProvider === 'voicebox') return { kind: 'voicebox', args: ['voice', NAME, '--provider', 'voicebox', ...(a.voiceboxVoice ? ['--voice', a.voiceboxVoice] : []), ...lang], env: {}, draft: false, voicebox: true };
+  if (a.voiceProvider === 'system') return { kind: 'system', args: ['voice', NAME, '--provider', 'system', ...lang], env: {}, draft: true };
   if (a.voiceId && a.draft && options.draftFree) return { kind: 'system', args: ['voice', NAME, '--provider', 'system', ...lang], env: {}, draft: true };
   if (a.voiceId && key) return { kind: 'elevenlabs', args: ['voice', NAME], env: { ELEVENLABS_API_KEY: key }, draft: false };
   return null;
@@ -211,7 +228,7 @@ export function voiceSummary(proj, plan) {
   const c = read('credits.json'), v = read('voice.json');
   const n = (x) => (Number.isFinite(x) && x >= 0 ? Math.round(x) : null);
   const out = { credits: c && c.run ? n(c.run.credits) : null, creditsLeft: c ? n(c.credits_left) : null,
-    draft: !!((v && v.draft === true) || (plan && plan.draft)), provider: (v && ['elevenlabs', 'file', 'system'].includes(v.provider) ? v.provider : plan && plan.kind) || null };
+    draft: !!((v && v.draft === true) || (plan && plan.draft)), provider: (v && ['elevenlabs', 'file', 'system', 'voicebox'].includes(v.provider) ? v.provider : plan && plan.kind) || null };
   return out.credits != null || out.creditsLeft != null || out.draft || out.provider ? out : null;
 }
 
@@ -469,6 +486,19 @@ async function studio(ctx, ws, args, { extra = {}, timeoutMs, label } = {}) {
   return r;
 }
 
+/** Run the voice step of a plan. A Voicebox plan starts the Voicebox server first (when it is not open) and stops it
+ *  after the step when the job started it. ctx.voicebox ({ensureRunning}) exists for tests. */
+export async function runVoice(ctx, ws, plan, { timeoutMs } = {}) {
+  if (!plan.voicebox) return studio(ctx, ws, plan.args, { extra: plan.env, timeoutMs, label: 'voice' });
+  const up = (ctx.voicebox && ctx.voicebox.ensureRunning) || voiceboxUp;
+  let vb;
+  try { vb = await up(ctx.P, { log: ctx.log || (() => {}) }); }
+  catch (e) { throw new JobError('unavailable', String(e.message || e).slice(0, 400), { retryable: false }); }
+  try {
+    return await studio(ctx, ws, plan.args, { extra: { ...plan.env, STUDIO_VOICEBOX_BASE: voiceboxBase() }, timeoutMs, label: 'voice' });
+  } finally { if (vb.started) await vb.stop().catch(() => {}); }
+}
+
 export async function run(ctx) {
   const { P, dir } = ctx;
   const d = ctx.data || {};
@@ -568,12 +598,13 @@ export async function run(ctx) {
       reel.voice = { ...(reel.voice || {}), voice_id: a.voiceId };
       fs.writeFileSync(rf, JSON.stringify(reel, null, 2) + '\n');
     }
-    ctx.progress('voice', plan.kind === 'system' ? 'Recording the draft voice of this Mac' : plan.kind === 'file' ? 'Timing your recording' : 'Recording the voice-over', 6);
+    ctx.progress('voice', plan.kind === 'system' ? 'Recording the draft voice of this Mac' : plan.kind === 'file' ? 'Timing your recording' : plan.kind === 'voicebox' ? 'Recording the voice-over with Voicebox on this Mac' : 'Recording the voice-over', 6);
     try {
-      await studio(ctx, ws, plan.args, { extra: plan.env, timeoutMs: lenTimeoutMs(10 * 60_000, a.lenSec), label: 'voice' });
+      await runVoice(ctx, ws, plan, { timeoutMs: lenTimeoutMs(plan.voicebox ? 20 * 60_000 : 10 * 60_000, a.lenSec) });
     } catch (e) { throw plan.offline ? offlineVoiceError(e) : e; }
     voiced = fs.existsSync(path.join(proj, 'build', 'words.json'));
-    if (plan.draft) log('info', 'Draft voice: the free voice of this Mac (drafts only; the final reel uses ElevenLabs).');
+    if (plan.draft) log('info', 'Draft voice: the free voice of this Mac (drafts only; the final reel uses ElevenLabs or Voicebox).');
+    if (plan.voicebox) log('info', 'Voice: Voicebox on this Mac (free, no credits).');
   } else if (a.voiceId) log('warn', 'Voice requested but no ElevenLabs key on this Mac: the reel has music and on-screen text only.');
   voice = plan ? voiceSummary(proj, plan) : null;
   if (voice && voice.credits != null) log('info', `Voice cost: ${voice.credits} ElevenLabs credits${voice.creditsLeft != null ? `, ${voice.creditsLeft} left` : ''}`);
@@ -828,7 +859,7 @@ export async function runSceneEdit(ctx, ws, proj, { a, d, edit, kit, mods, key, 
         : 'Claude changed the script, but the request did not allow a new voice: the voice-over stays as it was.');
     } else {
       ctx.progress('voice', 'Recording the new voice-over', 30);
-      await studio(ctx, ws, plan.args, { extra: plan.env, timeoutMs: lenTimeoutMs(10 * 60_000, a.lenSec), label: 'voice' });
+      await runVoice(ctx, ws, plan, { timeoutMs: lenTimeoutMs(plan.voicebox ? 20 * 60_000 : 10 * 60_000, a.lenSec) });
       voiced = fs.existsSync(path.join(proj, 'build', 'words.json'));
       voice = voiceSummary(proj, plan);
       voiceState = 'new';

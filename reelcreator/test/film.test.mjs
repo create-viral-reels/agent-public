@@ -125,7 +125,7 @@ test('the studio job: CVR Film steps are wired in order (film new after the voic
   const src = fs.readFileSync(path.join(HERE, '..', 'lib', 'jobs', 'studio_render.mjs'), 'utf8');
   const body = src.slice(src.indexOf('export async function run(ctx)'));
   const at = (re) => { const m = re.exec(body); assert.ok(m, String(re)); return m.index; };
-  const voice = at(/plan\.args, \{ extra: plan\.env/), neu = at(/await prepareFilm\(/), claude = at(/await runClaude\(spec, claudeOpts\)/);
+  const voice = at(/await runVoice\(ctx, ws, plan/), neu = at(/await prepareFilm\(/), claude = at(/await runClaude\(spec, claudeOpts\)/);
   const film = at(/await renderFilm\(ctx, proj, \{ draft: a\.draft, stops \}/), render = at(/\['render', NAME/), exp = at(/\['export', NAME, '--phone'/);
   assert.ok(voice < neu && neu < claude && claude < film && film < render && render < exp);
 });

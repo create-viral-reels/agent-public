@@ -9,6 +9,7 @@ import { runProcess, wrapperEnv, isExecutable } from './env.mjs';
 import { claudeVersion } from './claude.mjs';
 import { aiProviders } from './minimax.mjs';
 import { blenderStatus, threeDSupported } from './jobs/studio_render.mjs';
+import { voiceboxInfo } from './voicebox.mjs';
 
 function sysctl(name) {
   try { return execFileSync('/usr/sbin/sysctl', ['-n', name], { encoding: 'utf8' }).trim(); } catch { return null; }
@@ -97,6 +98,8 @@ export async function collectCaps(P) {
     // the reel edit (lib/jobs/reel_edit.mjs, reel_strip.mjs): the engine's `studio scenes` and ffmpeg
     reelEdit: { installed: !!ffmpeg && fs.existsSync(path.join(P.engineDir, 'studio', 'tools', 'scenes.mjs')), hf: true, marks: true },   // marks: the region marks of the frame editor (lib/jobs/marks.mjs)
     styles: eng.styles,
+    // the voices of this Mac: Voicebox (lib/voicebox.mjs; installed by setup.sh, its server started for a voice job)
+    voice: { voicebox: await voiceboxInfo(P) },
     slots: { render: SLOTS.render, claude: SLOTS.claude },
   };
 }
