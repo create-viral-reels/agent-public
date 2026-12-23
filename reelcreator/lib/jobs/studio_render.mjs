@@ -112,7 +112,7 @@ export function blenderStatus({ home = os.homedir(), cpu } = {}) {
 // 3d-story and cvr-film (Blender HD 3D): lib/flags.mjs. False hides them everywhere (caps) and refuses their jobs.
 export { STUDIO_3D_ENABLED } from '../flags.mjs';
 import { STUDIO_3D_ENABLED } from '../flags.mjs';
-import { ensureRunning as voiceboxUp, hold as voiceboxHold, base as voiceboxBase } from '../voicebox.mjs';
+import { ensureRunning as voiceboxUp, hold as voiceboxHold, base as voiceboxBase, autoVoice as voiceboxAuto, isHindiNatural, ensureHindiNatural } from '../voicebox.mjs';
 const needsBlender = (st) => !!(st && st.requires && st.requires.blender);
 // shots: Claude renders them fast (draft) to build the reel; the agent renders them again in HD before the final render
 const SHOT_NAME = /^[a-z0-9][a-z0-9-]{0,40}$/;
@@ -209,7 +209,8 @@ export function voicePlan(a, { key = '', options = {}, recording = null, audioFi
     if (key) return { kind: 'file', args: ['voice', NAME, '--provider', 'file', '--audio', audioFile, ...lang], env: { ELEVENLABS_API_KEY: key }, draft: false };
     return { kind: 'file', args: ['voice', NAME, '--provider', 'file', '--audio', audioFile, '--stt', 'local', ...lang, ...(options.offlineDownload ? ['--allow-download'] : [])], env: {}, draft: false, offline: true };
   }
-  if (a.voiceProvider === 'voicebox') return { kind: 'voicebox', args: ['voice', NAME, '--provider', 'voicebox', ...(a.voiceboxVoice ? ['--voice', a.voiceboxVoice] : []), ...lang], env: {}, draft: false, voicebox: true };
+  // Voicebox: "Automatic" (no voice) is Hindi Natural for Hindi and Hinglish (runVoice makes it ready, else Kokoro)
+  if (a.voiceProvider === 'voicebox') return { kind: 'voicebox', args: ['voice', NAME, '--provider', 'voicebox', ...(a.voiceboxVoice ? ['--voice', a.voiceboxVoice] : []), ...lang], env: {}, draft: false, voicebox: true, vbVoice: a.voiceboxVoice || voiceboxAuto(a.lang), vbAuto: !a.voiceboxVoice };
   if (a.voiceProvider === 'system') return { kind: 'system', args: ['voice', NAME, '--provider', 'system', ...lang], env: {}, draft: true };
   if (a.voiceId && a.draft && options.draftFree) return { kind: 'system', args: ['voice', NAME, '--provider', 'system', ...lang], env: {}, draft: true };
   if (a.voiceId && key) return { kind: 'elevenlabs', args: ['voice', NAME], env: { ELEVENLABS_API_KEY: key }, draft: false };
@@ -501,8 +502,30 @@ export async function runVoice(ctx, ws, plan, { timeoutMs } = {}) {
   try { h = await voiceboxHold(ctx.P, { tag: 'render', ensure, log: ctx.log || (() => {}) }); }
   catch (e) { throw new JobError('unavailable', String(e.message || e).slice(0, 400), { retryable: false }); }
   try {
-    return await studio(ctx, ws, plan.args, { extra: { ...plan.env, STUDIO_VOICEBOX_BASE: voiceboxBase() }, timeoutMs, label: 'voice' });
+    const args = await hindiNaturalArgs(ctx, plan);
+    return await studio(ctx, ws, args, { extra: { ...plan.env, STUDIO_VOICEBOX_BASE: voiceboxBase() }, timeoutMs, label: 'voice' });
   } finally { await h.release(); }
+}
+
+/** The voice args with Hindi Natural made ready (model on first use, then its profile id). When it cannot be made
+ *  ready (disk, download, checksum), the reel uses the Kokoro Hindi voice of the engine: a warning, never a failure. */
+export async function hindiNaturalArgs(ctx, plan) {
+  if (!isHindiNatural(plan.vbVoice)) return plan.args;
+  const log = ctx.log || (() => {});
+  const ensure = (ctx.voicebox && ctx.voicebox.ensureHindiNatural) || ensureHindiNatural;
+  const rest = [];
+  for (let i = 0; i < plan.args.length; i++) { if (plan.args[i] === '--voice') { i++; continue; } rest.push(plan.args[i]); }
+  try {
+    const r = await ensure(ctx.P, { log, onDownload: (name, mb) => {
+      if (ctx.progress) ctx.progress('voice', `Downloading the Hindi voice model once (about ${(mb / 1024).toFixed(1)} GB)`);
+      log('info', `Voicebox: downloading ${name} for the Hindi Natural voice once (about ${mb} MB)`);
+    } });
+    log('info', `Voice: Hindi Natural (Chatterbox on this Mac)${plan.vbAuto ? ', picked by Automatic' : ''}`);
+    return [...rest.slice(0, 2), ...rest.slice(2, 4), '--voice', r.voice, ...rest.slice(4)];
+  } catch (e) {
+    log('warn', `The Hindi Natural voice is not available on this Mac (${String((e && e.message) || e).slice(0, 240)}). This reel uses the Kokoro Hindi voice.`);
+    return rest;
+  }
 }
 
 export async function run(ctx) {

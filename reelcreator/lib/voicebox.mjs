@@ -73,6 +73,8 @@ export async function voiceboxInfo(P, env = process.env, opts = {}) {
   const app = appPath(P, env), st = installState(P), running = app ? await healthy(env, opts) : false;
   let voices = savedVoices(P);
   if (running) { try { voices = await fetchVoices(P, env, opts); } catch { /* keep the saved list */ } }
+  // Hindi Natural first (it also works before its model is downloaded: on first use), its own profile hidden
+  if (app) voices = [hindiNaturalVoice(P), ...voices.filter(v => v.name !== HINDI_NATURAL.profile && v.id !== HINDI_NATURAL.id)].slice(0, 80);
   const state = app ? 'ready' : st && st.state !== 'ready' ? st.state : 'missing';
   // preview: this agent makes voice samples (job voice_preview, lib/jobs/voice_preview.mjs)
   return { installed: !!app, running, version: app ? appVersion(app) : null, state, reason: !app && st ? st.reason : null, voices, preview: !!app };
@@ -203,4 +205,113 @@ export async function speak(text, voice, { env = process.env, fetchImpl = fetch,
   const buf = await vcall(env, '/v1/audio/speech', { method: 'POST', body: { model: 'tts-1', input: text, voice, response_format: 'wav', speed: 1 }, raw: true, timeoutMs, fetchImpl });
   if (buf.length < 100) throw new Error('Voicebox gave back no audio.');
   return buf;
+}
+
+// ── "Hindi Natural": the recommended Hindi voice (saas/docs/VOICEBOX-PLAN.md, "Better Hindi voices") ───────────────
+// Chatterbox Multilingual (Resemble AI, MIT; the MLX build of Voicebox) speaks Hindi with more natural phrasing than
+// the Kokoro presets, and whisper.cpp hears it with fewer errors. Chatterbox has no preset voices: it clones a voice
+// from a short clip. Our clip is the Kokoro voice hf_alpha (Apache-2.0, made on this Mac), never a real person.
+// On first use the agent: checks the free disk, downloads the model through Voicebox (about 3.1 GB, once), checks the
+// pinned revisions and SHA-256 of the weights in the Hugging Face cache, makes the clip and the Voicebox profile
+// "CVR Hindi Natural". A failure never stops a reel: the caller falls back to the Kokoro Hindi voice.
+export const HINDI_NATURAL = Object.freeze({
+  id: 'cvr:hindi-natural', name: 'Hindi Natural', profile: 'CVR Hindi Natural', engine: 'chatterbox', model: 'chatterbox-tts', language: 'hi',
+  mb: 3100, reserveMb: 3000,
+  files: Object.freeze([
+    { repo: 'mlx-community/chatterbox-multilingual-v3', rev: '03565773edd72e949572557597af8063bb49a18a', file: 'model.safetensors', size: 2711113780, sha256: 'e702f2c441e040bd360e59a86c85d462539759d665e41cfd1938adadd74187a3' },
+    { repo: 'mlx-community/S3TokenizerV2', rev: 'e0c9886f0e1c35ae85b1f27277416fb19fc72bec', file: 'model.safetensors', size: 494868984, sha256: '928726bc1f206a613d36b8f49e297eae9c5593a21bf9b92ddfe2c23f85eb92cc' },
+  ]),
+  refVoice: 'kokoro:hf_alpha',
+  refText: 'मेरा नाम आर्या है। मैं आपको हर दिन नई और काम की बातें बताती हूँ। तो चलिए, आज की बात शुरू करते हैं!',
+});
+export const isHindiNatural = (v) => v === HINDI_NATURAL.id;
+/** The voice "Automatic" uses with Voicebox: Hindi Natural for Hindi and Hinglish, else null (the engine's preset). */
+export const autoVoice = (lang) => (['hi', 'hinglish'].includes(String(lang || '').toLowerCase()) ? HINDI_NATURAL.id : null);
+
+const hnFile = (P) => path.join(P.root, 'state', 'hindi-natural.json');
+/** true when the model of Hindi Natural was downloaded and checked on this Mac (state/hindi-natural.json). */
+export function hindiNaturalReady(P) {
+  const j = readJ(hnFile(P));
+  return !!(j && Array.isArray(j.files) && HINDI_NATURAL.files.every(f => j.files.some(x => x && x.rev === f.rev && x.sha256 === f.sha256)));
+}
+
+async function sha256File(f) {
+  const { createHash } = await import('node:crypto');
+  const h = createHash('sha256');
+  await new Promise((res, rej) => fs.createReadStream(f).on('data', (b) => h.update(b)).on('error', rej).on('end', res));
+  return h.digest('hex');
+}
+
+/**
+ * Check the weights of Hindi Natural in the Hugging Face cache of Voicebox: the pinned revision, the size and the
+ * SHA-256 of each file. A file checked before (same path, size and time) is not read again. Throws a plain message.
+ */
+export async function verifyHindiNatural(P, cacheDir, { hash = sha256File } = {}) {
+  const old = readJ(hnFile(P)), done = [];
+  for (const f of HINDI_NATURAL.files) {
+    const snap = path.join(cacheDir, 'models--' + f.repo.replace('/', '--'), 'snapshots');
+    const p = path.join(snap, f.rev, f.file);
+    if (!fs.existsSync(p)) {
+      let have = []; try { have = fs.readdirSync(snap); } catch { /* none */ }
+      throw new Error(`the voice model ${f.repo} is not at the pinned revision ${f.rev.slice(0, 7)}${have.length ? ` (this Mac has ${have.map(x => x.slice(0, 7)).join(', ')})` : ''}`);
+    }
+    const real = fs.realpathSync(p), st = fs.statSync(real);
+    if (st.size !== f.size) throw new Error(`the voice model ${f.repo} has the wrong size (${st.size} bytes)`);
+    const seen = old && Array.isArray(old.files) && old.files.find(x => x && x.path === real && x.size === st.size && x.mtimeMs === st.mtimeMs && x.sha256 === f.sha256);
+    if (!seen) {
+      const got = await hash(real);
+      if (got !== f.sha256) throw new Error(`checksum mismatch for the voice model ${f.repo} (${got.slice(0, 12)}…)`);
+    }
+    done.push({ repo: f.repo, rev: f.rev, sha256: f.sha256, path: real, size: st.size, mtimeMs: st.mtimeMs });
+  }
+  try { fs.mkdirSync(path.dirname(hnFile(P)), { recursive: true }); fs.writeFileSync(hnFile(P), JSON.stringify({ files: done, at: new Date().toISOString() })); } catch { /* read-only */ }
+  return done;
+}
+
+/** Free disk space in MB of the folder (or its nearest existing parent), or null when unknown. */
+export function freeMb(dir, statfs = fs.statfsSync) {
+  let d = dir;
+  while (d && !fs.existsSync(d)) { const up = path.dirname(d); if (up === d) break; d = up; }
+  try { const s = statfs(d); return Math.floor((Number(s.bavail) * Number(s.bsize)) / (1024 * 1024)); } catch { return null; }
+}
+
+/**
+ * Make Hindi Natural ready on this Mac (the server runs: see hold()). Returns {voice: <profile id>, downloaded}.
+ * onDownload(name, mb) is told before the one-time download.
+ */
+export async function ensureHindiNatural(P, { env = process.env, fetchImpl = fetch, log = () => {}, onDownload = () => {}, sleep, statfs, hash, timeoutMs } = {}) {
+  const H = HINDI_NATURAL;
+  const cache = (await vcall(env, '/models/cache-dir', { timeoutMs: 15_000, fetchImpl }).catch(() => null))?.path || path.join(os.homedir(), '.cache', 'huggingface', 'hub');
+  const st = await vcall(env, '/models/status', { timeoutMs: 30_000, fetchImpl });
+  const m = (Array.isArray(st.models) ? st.models : []).find(x => x && x.model_name === H.model);
+  if (!m) throw new Error(`this Voicebox has no ${H.model} model`);
+  let downloaded = false;
+  if (!m.downloaded) {
+    const free = freeMb(cache, statfs);
+    if (free != null && free < H.mb + H.reserveMb) throw new Error(`not enough free disk for the Hindi voice model: it needs about ${((H.mb + H.reserveMb) / 1024).toFixed(1)} GB free, this Mac has ${(free / 1024).toFixed(1)} GB`);
+    const r = await ensureModel(H.engine, { env, fetchImpl, onDownload: () => onDownload('Chatterbox Multilingual', H.mb), ...(sleep ? { sleep } : {}), ...(timeoutMs ? { timeoutMs } : {}) });
+    downloaded = !!(r && r.downloaded);
+  }
+  await verifyHindiNatural(P, cache, hash ? { hash } : {});
+  // the profile: made once from the Kokoro clip
+  const profiles = await vcall(env, '/profiles', { timeoutMs: 30_000, fetchImpl });
+  let p = (Array.isArray(profiles) ? profiles : []).find(x => x && x.name === H.profile);
+  if (p && p.sample_count > 0) return { voice: p.id, downloaded };
+  log('info', 'Voicebox: making the Hindi Natural voice (one time)');
+  if (!p) p = await vcall(env, '/profiles', { method: 'POST', body: { name: H.profile, description: 'Create Viral Reels: the recommended Hindi voice (Chatterbox, cloned from the Kokoro voice Alpha)', language: 'hi', voice_type: 'cloned', default_engine: H.engine }, timeoutMs: 30_000, fetchImpl });
+  await ensureModel('kokoro', { env, fetchImpl, ...(sleep ? { sleep } : {}) });
+  const clip = await speak(H.refText, H.refVoice, { env, fetchImpl });
+  const form = new FormData();
+  form.append('file', new Blob([clip], { type: 'audio/wav' }), 'cvr-hindi-natural.wav');
+  form.append('reference_text', H.refText);
+  let r;
+  try { r = await fetchImpl(base(env) + `/profiles/${encodeURIComponent(p.id)}/samples`, { method: 'POST', body: form, signal: AbortSignal.timeout(120_000) }); }
+  catch { throw new Error('Voicebox is not running on this Mac.'); }
+  if (!r.ok) throw new Error(`Voicebox did not take the voice clip (${r.status}): ${(await r.text().catch(() => '')).slice(0, 200)}`);
+  return { voice: p.id, downloaded };
+}
+
+/** The Hindi Natural entry of the caps voice list (it replaces the profile "CVR Hindi Natural"). */
+export function hindiNaturalVoice(P) {
+  return { id: HINDI_NATURAL.id, name: HINDI_NATURAL.name, language: 'hi', engine: HINDI_NATURAL.engine, kind: 'preset', recommended: 'hi', downloadMb: hindiNaturalReady(P) ? 0 : HINDI_NATURAL.mb };
 }

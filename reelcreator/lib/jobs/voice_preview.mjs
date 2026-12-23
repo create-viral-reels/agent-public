@@ -79,7 +79,16 @@ export async function run(ctx) {
       const pct = 10 + Math.round((k / items.length) * 80);
       ctx.progress('sample', items.length > 1 ? `Making sample ${k + 1} of ${items.length}` : 'Making a sample on your Mac', pct);
       try {
-        const engine = it.engine || (/^([a-z0-9_]+):/.exec(it.voice) || [])[1] || null;
+        // Hindi Natural: its model downloads on first use (about 3.1 GB), then its profile speaks the sample
+        let voice = it.voice;
+        if (VB.isHindiNatural(voice)) {
+          const ensureHN = vbOpts.ensureHindiNatural || VB.ensureHindiNatural;
+          voice = (await ensureHN(ctx.P, { env, fetchImpl: vbOpts.fetchImpl, sleep: ctx.sleep, log: (k, t) => log(ctx, k, t), onDownload: (name, mb) => {
+            ctx.progress('model', `Downloading the Hindi voice model once (about ${(mb / 1024).toFixed(1)} GB)`, pct);
+            log(ctx, 'info', `Voicebox: downloading ${name} for Hindi Natural once`);
+          } })).voice;
+        }
+        const engine = VB.isHindiNatural(it.voice) ? null : it.engine || (/^([a-z0-9_]+):/.exec(it.voice) || [])[1] || null;
         if (engine && !models.has(engine)) {
           await VB.ensureModel(engine, { env, fetchImpl: vbOpts.fetchImpl, sleep: ctx.sleep, onDownload: (name, mb) => {
             ctx.progress('model', `Downloading the voice model ${name}${mb ? ` (about ${mb} MB)` : ''} once`, pct);
@@ -87,7 +96,7 @@ export async function run(ctx) {
           } });
           models.add(engine);
         }
-        const wav = await VB.speak(it.text, it.voice, { env, fetchImpl: vbOpts.fetchImpl });
+        const wav = await VB.speak(it.text, voice, { env, fetchImpl: vbOpts.fetchImpl });
         const wf = path.join(ctx.dir, `s${k}.wav`), mf = path.join(ctx.dir, it.name);
         fs.writeFileSync(wf, wav);
         await toMp3(ctx, wf, mf);

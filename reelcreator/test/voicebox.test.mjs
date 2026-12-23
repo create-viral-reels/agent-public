@@ -49,10 +49,10 @@ test('voicebox detect: missing, install state from setup.sh, installed + running
     try {
       const on = await VB.voiceboxInfo(E.P, { CVR_VOICEBOX_APP: app, CVR_VOICEBOX_BASE: api.url });
       assert.equal(on.installed, true); assert.equal(on.preview, true); assert.equal(on.running, true); assert.equal(on.version, '0.7.3'); assert.equal(on.state, 'ready'); assert.equal(on.reason, null);
-      assert.deepEqual(on.voices.map(v => v.id), ['kokoro:hf_alpha', 'p-1']);
+      assert.deepEqual(on.voices.map(v => v.id), ['cvr:hindi-natural', 'kokoro:hf_alpha', 'p-1']);
       // not running: the voices seen last time stay in the caps
       const off = await VB.voiceboxInfo(E.P, { CVR_VOICEBOX_APP: app, CVR_VOICEBOX_BASE: DOWN });
-      assert.equal(off.running, false); assert.equal(off.voices.length, 2);
+      assert.equal(off.running, false); assert.equal(off.voices.length, 3);
     } finally { api.server.close(); }
   } finally { E.cleanup(); }
 });
