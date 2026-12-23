@@ -110,6 +110,13 @@ export async function placeFace(ctx, ws, proj, face, { old = null, env, timeoutM
   return r;
 }
 
+/** Did a check of this reel turn off all cuts that the user has (repair `cut-meaning`)? The finished project says it, not
+ *  the repair: the best version of the repairs can be one from before it. The server then shows that all takes are back. */
+export function cutsAreOff(proj, face) {
+  const d = readJson(path.join(proj, 'build', 'face-data.json')), on = (l) => (Array.isArray(l) ? l : []).some((c) => c && c.on !== false);
+  return !!d && Array.isArray(d.cuts) && on(face.cuts) && !on(d.cuts);
+}
+
 /** The middle of each shot of layout.json, for one still of each. */
 export function shotTimes(proj) {
   const L = readJson(path.join(proj, 'layout.json'));

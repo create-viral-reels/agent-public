@@ -42,7 +42,7 @@ switch (step) {
     save(o, { v: 1, clip: { w: 1920, h: 1080, fps: 30, frames: 90, dur: 3 }, words: W, silences: [], cuts: [], scenes: [], track: null }); done({ words: W.length }); break;
   }
   case 'face face': { const o = flag('out'), d = read(path.join(o, 'face-data.json')); save(o, { ...d, track: { by: 'vision', fps: 10, handsFps: 4, people: [{ id: 'p1', score: 0.9, share: 0.95, cx: 0.5 }], faces: [[0, 'p1', 0.4, 0.2, 0.1, 0.2, 0.9]], hands: [] } }); done({}); break; }
-  case 'face cuts': { const o = flag('out'), d = read(path.join(o, 'face-data.json')), cuts = [{ id: 'c1', s: 2.7, e: 2.9, why: 'end', on: true }]; save(o, { ...d, cuts }); put(path.join(o, 'probe.json'), { dur: 3, w: 1920, h: 1080, fps: 29.97, rotation: 0, hdr: false, lufs: -30.8, lang: 'en' }); fs.rmSync(path.join(o, 'clean.wav')); done({ warnings: ['low_sound'], cuts: 1 }); break; }
+  case 'face cuts': { const o = flag('out'), d = read(path.join(o, 'face-data.json')), cuts = [{ id: 'c1', s: 2.7, e: 2.9, why: 'end', on: true }]; save(o, { ...d, cuts, ...(cfg.takes ? { takes: cfg.takes } : {}) }); put(path.join(o, 'probe.json'), { dur: 3, w: 1920, h: 1080, fps: 29.97, rotation: 0, hdr: false, lufs: -30.8, lang: 'en' }); fs.rmSync(path.join(o, 'clean.wav')); done({ warnings: ['low_sound'], cuts: 1 }); break; }
   case 'face cut': writeCut(read(P('build/face-data.json'))); done({}); break;
   case 'face build': {
     const d = read(P('build/face-data.json')), c = read(P('build/face-cut.json')), segs = segsOf(d.cuts, d.clip.dur);
@@ -55,7 +55,7 @@ switch (step) {
     lock(); done({ dur: c.dur, frames: c.frames, shots: 2, layouts: ['full', flag('layout')], words: d.words.length, warnings: [] }); break;
   }
   case 'face check': { const ok = check(), c = read(P('build/check.json')); say({ event: 'done', ...c }); process.exit(ok ? 0 : 4); break; }
-  case 'face repair': { const r = pick(cfg.repairs) || { fixed: [] }; if (r.voice) { put(P('audio/vo.mp3'), r.voice); lock(); } put(P('build/face-repair.json'), { v: 1, fixed: r.fixed, left: [], layoutChanged: !!r.layoutChanged }); done({ fixed: r.fixed.length }); break; }
+  case 'face repair': { const r = pick(cfg.repairs) || { fixed: [] }; if (r.voice) { put(P('audio/vo.mp3'), r.voice); lock(); } if (r.cutsOff) { const d = read(P('build/face-data.json')); d.cuts = d.cuts.map((c) => ({ ...c, on: false })); put(P('build/face-data.json'), d); writeCut(d); lock(); } put(P('build/face-repair.json'), { v: 1, fixed: r.fixed, left: [], layoutChanged: !!r.layoutChanged }); done({ fixed: r.fixed.length }); break; }
   case 'check': check(); break;
   case 'new': put(P('reel.json'), { name: 'reel', style: flag('style'), language: flag('lang'), fresh: true }); put(P('scenes/01-hook.js'), 'hook'); put(P('scenes/index.js'), 'starter'); break;
   case 'voice': put(P('audio/vo.mp3'), `spoken ${nth}`); put(P('build/words.json'), [{ w: 'a', s: 0, e: 0.4 }]); put(P('build/voice.json'), { provider: 'elevenlabs' }); put(P('build/word_index.txt'), '0 a'); put(P('reel.json'), { ...read(P('reel.json')), duration: 3 }); break;

@@ -228,6 +228,7 @@ export async function run(ctx) {
     probe: Object.fromEntries(['dur', 'w', 'h', 'fps', 'rotation', 'hdr', 'lufs', 'lang'].map((k) => [k, probe[k] ?? null])),
     words: data.words.map((w, i) => ({ i, w: w.w, s: w.s, e: w.e, p: w.p ?? null, ...(w.by ? { by: w.by } : {}), ...(w.orig ? { orig: w.orig } : {}) })),
     cuts: data.cuts.map((c) => ({ id: c.id, s: c.s, e: c.e, why: c.why, on: c.on !== false })),
+    ...(Array.isArray(data.takes) && data.takes.length ? { takes: data.takes } : {}),   // repeated takes: a key of its own, so an older server ignores them and all words stay
     people: ((data.track && data.track.people) || []).map((p) => ({ id: p.id, share: p.share, cx: p.cx ?? null })),
     warnings: Array.isArray(done.warnings) ? done.warnings : data.warnings || [],
     files: FILES.map((f) => f[0]),
@@ -236,7 +237,7 @@ export async function run(ctx) {
   for (const f of fs.readdirSync(prep)) if (!FILES.some((x) => x[0] === f)) fs.rmSync(path.join(prep, f), { recursive: true, force: true });
   keepInCache(P, a.id, 'clip.mp4', path.join(prep, 'clip.mp4'));
   fs.writeFileSync(path.join(dir, 'result.json'), JSON.stringify(result), { mode: 0o600 });
-  ctx.log('result', `Ready: ${result.words.length} words, ${result.cuts.filter((c) => c.on).length} cuts, ${result.people.length} person(s), ${Math.round((Date.now() - t0) / 100) / 10} s (${Object.entries(took).map(([k, v]) => `${k} ${v}`).join(', ')})`);
+  ctx.log('result', `Ready: ${result.words.length} words, ${result.cuts.filter((c) => c.on).length} cuts, ${(result.takes || []).length} repeated take group(s), ${result.people.length} person(s), ${Math.round((Date.now() - t0) / 100) / 10} s (${Object.entries(took).map(([k, v]) => `${k} ${v}`).join(', ')})`);
   await finish(ctx, result);
 }
 

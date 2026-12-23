@@ -25,7 +25,7 @@ import { cleanCustomStyle, ensureCustomStyle, CUSTOM_ID } from './custom_style.m
 import { cleanVisuals, visualsPrompt, fromStudioScan } from './presence.mjs';
 import { cleanEdit, fetchCapped, fetchEditInputs, unpackProject, packProject, parseScenes, changedOther, stripUploads, editPrompt, rebuildLines, restorePrompt, revoicePrompt, MAX_PROJECT_BYTES } from './reel_edit.mjs';
 import { whisperEnv, cleanFace, quietLog, isDiskFull, stop as faceStop } from './face_common.mjs';
-import { checkFace, placeFace, facePrompt, shotTimes, readPost, applyTuning } from './face_render.mjs';
+import { checkFace, cutsAreOff, placeFace, facePrompt, shotTimes, readPost, applyTuning } from './face_render.mjs';
 import { cleanVersion, openProject, keepVoice, checkVoice } from './restyle.mjs';
 import { gateMode, roundsOf, repairLoop, repairPrompt, verifyFile, qualityResult, guardList, restoreGuarded, saveVersion, sha256File, cloneFile } from './quality.mjs';
 import { MUSIC_MOODS, loadRegistry, resolveModules, isOn, filterKit, writeModulesMd, applyReelSwitches, modulesPromptLine, legacyVisualKeys, runChecks, presenceCheck, applyPencilHandToReel, applyDialogueToReel } from './modules.mjs';
@@ -756,13 +756,14 @@ export async function run(ctx) {
     fs.rmSync(path.join(dir, 'video.mp4'), { force: true });
   }
   if (face) { cloneFile(path.join(proj, 'cut.mp4'), path.join(dir, 'cut.mp4')); saved.files.push({ name: 'cut.mp4', kind: 'face_cut', contentType: 'video/mp4' }); }
-  const post = face ? readPost(proj) : null;
+  const post = face ? readPost(proj) : null, cutsOff = !!face && cutsAreOff(proj, face);
+  if (cutsOff) log('warn', 'Cuts: a check turned all cuts off. The pauses and the repeated takes are in this reel');
   const meta = { durationSec: await probeDuration(P, path.join(dir, held ? 'preview.mp4' : 'video.mp4')), sizeBytes: held ? null : enc.videoBytes,
     ...(enc.previewBytes ? { previewBytes: enc.previewBytes } : {}), width: 1080, height: 1920,
     ...(presenceCheck ? { presenceCheck } : {}), ...(Object.keys(checks).length ? { checks } : {}),
     ...(voice ? { voice } : {}), ...(phone && !held ? { phoneBytes: fs.statSync(path.join(dir, 'phone.mp4')).size } : {}),
     ...(saved.files.length ? { extra: saved.files.map((f) => ({ name: f.name, kind: f.kind, contentType: f.contentType })) } : {}),
-    ...(quality ? { quality } : {}), ...(held ? { held: true } : {}), ...(post ? { post } : {}), ...(voiceCheck ? { voiceCheck } : {}),
+    ...(quality ? { quality } : {}), ...(held ? { held: true } : {}), ...(post ? { post } : {}), ...(cutsOff ? { cutsOff } : {}), ...(voiceCheck ? { voiceCheck } : {}),
     ...(saved.strip ? { strip: saved.strip } : {}), ...(editInfo ? { edit: editInfo } : {}) };
   fs.writeFileSync(path.join(dir, 'result.json'), JSON.stringify(meta), { mode: 0o600 });
   log('result', `Rendered ${meta.durationSec != null ? `${meta.durationSec} s, ` : ''}${((meta.sizeBytes ?? enc.previewBytes) / 1048576).toFixed(1)} MB (${st.name})${held ? ', preview only' : ''}`);

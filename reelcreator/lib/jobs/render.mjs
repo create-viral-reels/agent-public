@@ -342,7 +342,7 @@ export async function finish(ctx, meta) {
   await ctx.complete({ durationSec: m.durationSec, sizeBytes: m.sizeBytes, ...(m.previewBytes ? { previewBytes: m.previewBytes } : {}),
     width: m.width, height: m.height, ...(m.check ? { check: m.check } : {}), ...(m.presenceCheck ? { presenceCheck: m.presenceCheck } : {}),
     ...(m.voice ? { voice: m.voice } : {}),   // the voice cost and the draft voice (studio_render.voiceSummary)
-    ...(m.quality ? { quality: m.quality } : {}), ...(m.post ? { post: m.post } : {}), ...(m.voiceCheck ? { voiceCheck: m.voiceCheck } : {}),
+    ...(m.quality ? { quality: m.quality } : {}), ...(m.post ? { post: m.post } : {}), ...(m.cutsOff === true ? { cutsOff: true } : {}), ...(m.voiceCheck ? { voiceCheck: m.voiceCheck } : {}),
     ...(m.strip && extra.some((f) => f.kind === 'strip') ? { strip: m.strip } : {}), ...(m.edit ? { edit: m.edit } : {}) });
   if (!m.held) await keepJobCopy(ctx, files);   // the Mac's reel library (lib/library.mjs); never fails the job
   ctx.removeWorkDir();

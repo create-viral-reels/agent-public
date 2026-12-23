@@ -91,6 +91,7 @@ export async function faceVideoInfo(P) {
     if (r.code !== 0 || !j || typeof j !== 'object') return none;
     const s = j.stt || {};
     return { installed: j.installed === true && fs.existsSync(path.join(root, 'node_modules', 'playwright', 'package.json')), v: 1, faces: typeof j.faces === 'string' ? j.faces : null, hands: j.hands === true,
+      ...(j.takes === true ? { takes: true } : {}),   // the engine knows the cuts of repeated takes
       stt: { offline: s.program === true || s.offline === true, model: typeof s.model === 'string' ? s.model : null } };
   } catch { return none; }
 }

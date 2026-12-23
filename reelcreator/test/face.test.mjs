@@ -76,6 +76,16 @@ test('face_prepare without a key: the step order, the result, the uploads and no
   for (const s of ['matlab', 'धीरे', 'secretsig']) assert.ok(!X.logs(j.id).includes(s) && !X.E.logText().includes(s), `no "${s}" in the logs`);
 });
 
+test('repeated takes: the groups go to the server in a key of their own, and a reel gets the cuts of the server', async (t) => {
+  const X = await start(t), takes = [{ id: 'g1', kind: 'repeat', sure: true, pick: 'g1b', why: 'last', keep: 'g1b', parts: [{ id: 'g1a', take: true, from: 0, to: 3, s: 0, e: 1.1, full: true }, { id: 'g1b', take: true, from: 4, to: 7, s: 1.1, e: 2.1, full: true }] }];
+  X.E.config({ replies: [{ text: '[]' }] }); X.studio.set({ takes });
+  const j = await X.end(X.S.lease(X.agentId, { type: 'face_prepare', data: prepData(X) }));
+  assert.equal(j.status, 'succeeded', JSON.stringify(j.fail)); assert.deepEqual(j.result.takes, takes); assert.deepEqual(j.result.cuts.map((c) => c.why), ['end'], 'an older server knows each cut');
+  assert.deepEqual(JSON.parse(zlib.gunzipSync(X.file(j.id, 'face-data.json.gz'))).takes, takes); assert.ok(!X.logs(j.id).includes('matlab'));
+  X.studio.set({}); const k = await X.end(X.S.lease(X.agentId, { type: 'face_prepare', data: prepData(X) })); assert.equal('takes' in k.result, false);
+  const cut = { id: 'g1a', s: 0, e: 1.1, why: 'take', on: true }; assert.deepEqual(cleanFace({ faceVideoId: FID, words: j.result.words, cuts: [cut], clip: X.up('c.mp4', 'c'), data: X.up('d.gz', 'd') }).cuts, [cut]);
+});
+
 test('face_prepare with a key: scribe_v1 word times, and the Mac does it when ElevenLabs refuses', async (t) => {
   const X = await start(t);
   X.E.config({ replies: [{ text: '[]' }] });
@@ -273,6 +283,16 @@ test('a face reel: the step order, the frozen words, the files, the quality and 
   assert.equal(k.status, 'succeeded'); assert.ok(!X.steps().slice(n).includes('face cut')); assert.equal(k.result.voiceCheck.after, j.result.voiceCheck.after);
 });
 
+test('the repair cut-meaning turns all cuts off: the result says it, also in the next version', async (t) => {
+  const X = await start(t), meaning = { score: 70, items: [{ kind: 'cut-meaning', level: 'error', t: 0, text: 'a cut removes a spoken word' }] }, ok = { score: 97, items: [] };
+  X.E.config({ replies: [GRAPHICS] }); X.studio.set({ checks: [meaning, ok], repairs: [{ cutsOff: true, fixed: [{ kind: 'cut-meaning', level: 'error', t: 0 }] }] });
+  const j = await X.end(X.S.lease(X.agentId, { type: 'render', data: faceData(X) }));
+  assert.equal(j.status, 'succeeded', JSON.stringify(j.fail)); assert.equal(j.result.cutsOff, true); assert.equal(j.result.quality.passed, true);
+  assert.ok(X.logs(j.id).includes('turned all cuts off'));
+  const v = await X.end(X.S.lease(X.agentId, { type: 'render', data: faceData(X, { face: { rev: 2, faceVideoId: FID.replace('1', '4') } }) }));   // the checks pass now
+  assert.equal(v.status, 'succeeded', JSON.stringify(v.fail)); assert.equal('cutsOff' in v.result, false);
+});
+
 test('a face reel without the full clip: cut.mp4 of an earlier reel is enough', async (t) => {
   const X = await start(t); X.E.config({ replies: [GRAPHICS] });
   const j = await X.end(X.S.lease(X.agentId, { type: 'render', data: faceData(X, { face: { clip: null, cut: X.up('cut.mp4', '{"frames":84}') } }) }));
@@ -367,6 +387,7 @@ test('caps.faceVideo: with the engine tool, without it, and offline speech witho
   assert.deepEqual(await faceVideoInfo(E.P), { installed: false, v: 1, faces: null, hands: false, stt: { offline: false, model: null } });
   const s = addStudio(E);
   assert.deepEqual((await collectCaps(E.P)).faceVideo, { installed: true, v: 1, faces: 'vision', hands: true, stt: { offline: true, model: null } });
+  s.set({ doctor: { takes: true } }); assert.equal((await faceVideoInfo(E.P)).takes, true);
   s.set({ doctor: { stt: { offline: false, program: false, model: null } } }); assert.equal((await faceVideoInfo(E.P)).stt.offline, false);
   s.set({ fail: { 'face doctor': { code: 1 } } }); assert.equal((await faceVideoInfo(E.P)).installed, false);
 });
