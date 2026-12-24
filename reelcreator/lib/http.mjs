@@ -50,7 +50,9 @@ export async function postPlain(serverUrl, p, body, { fetchImpl = fetch, timeout
 export class Api {
   /** opts: {serverUrl, agentId, token, priv, serverPublicKey, seen(jti,exp), fetchImpl} */
   constructor(opts) {
-    Object.assign(this, { fetchImpl: fetch }, opts);
+    Object.assign(this, opts);
+    // A caller can pass `fetchImpl: undefined` (unpair does). Object.assign copies that value, so the default goes here.
+    if (typeof this.fetchImpl !== 'function') this.fetchImpl = fetch;
   }
 
   /**

@@ -1,0 +1,222 @@
+import Foundation
+import SQLite3
+
+public enum Pairing: String { case paired, notPaired, unknown }
+public enum LaunchdState: String { case running, notRunning, unknown }
+
+public struct AgentJob: Equatable {
+    public let id: String
+    public let type: String, status: String, stage: String
+    public let pct: Int?
+    public init(id: String = "", type: String, status: String, stage: String, pct: Int?) { self.id = id; self.type = type; self.status = status; self.stage = stage; self.pct = pct }
+    public var isReel: Bool { AgentDetector.reelJobs.contains(type) }
+}
+
+/// What is on this Mac now. The detector only reads: it changes no file, no LaunchAgent and no Keychain item.
+public struct AgentSnapshot: Equatable {
+    public var toolsInstalled = false          // Node, the Claude wrapper and the engine
+    public var agentInstalled = false          // reelcreator code and its wrapper
+    public var launchAgentInstalled = false
+    public var pairing: Pairing = .notPaired
+    public var revoked = false
+    public var agentName: String? = nil
+    public var agentId: String = ""            // not a secret: the panel shows it to the workspace
+    public var serverURL: String? = nil
+    public var lastPollAt: Date? = nil
+    public var launchd: LaunchdState = .unknown
+    public var jobs: [AgentJob] = []
+    public var voiceInstalled = false
+    public var voiceState: String? = nil       // state/voicebox.json: installing | ready | failed | skipped
+    public var voiceReason: String? = nil
+    public var installedBundleVersion: String? = nil
+    public init() {}
+
+    /// The Mac has an agent that is paired (or one whose database the app cannot read: the app leaves that one alone).
+    public var connected: Bool { paired && launchAgentInstalled }
+
+    /// The agent code is there and it has a pairing. The LaunchAgent can be missing: the tools step makes it.
+    public var paired: Bool {
+        guard agentInstalled, !revoked else { return false }
+        return pairing == .paired || (pairing == .unknown && launchAgentInstalled)
+    }
+}
+
+public enum MenuState: Equatable {
+    case notSetUp
+    case connected
+    case working(String)
+    case offline
+    case needsUpdate
+
+    public var title: String {
+        switch self {
+        case .notSetUp: return "This Mac is not connected"
+        case .connected: return "Connected"
+        case .working(let s): return s
+        case .offline: return "Offline"
+        case .needsUpdate: return "Needs update"
+        }
+    }
+}
+
+public struct AgentDetector {
+    public let env: AppEnvironment
+    /// Gives the launchd state of the agent. A test gives its own.
+    public var launchdProbe: () -> LaunchdState
+
+    public init(env: AppEnvironment, launchdProbe: (() -> LaunchdState)? = nil) {
+        self.env = env
+        if let p = launchdProbe { self.launchdProbe = p }
+        else if env.isTestHome && !env.isLiveHook {
+            // A test home has no real LaunchAgent. The stub installer writes this file.
+            let f = env.home.appendingPathComponent("fake-launchd-state")
+            self.launchdProbe = {
+                guard let s = try? String(contentsOf: f, encoding: .utf8) else { return .notRunning }
+                return s.trimmingCharacters(in: .whitespacesAndNewlines) == "running" ? .running : .notRunning
+            }
+        } else {
+            // `launchctl print` starts a process: ask at most one time in 5 seconds.
+            let cache = ProbeCache()
+            self.launchdProbe = { cache.get { AgentDetector.launchctlState(label: agentLabel) } }
+        }
+    }
+
+    public func snapshot() -> AgentSnapshot {
+        let fm = FileManager.default
+        let root = env.agentRoot
+        func has(_ p: String) -> Bool { fm.fileExists(atPath: root.appendingPathComponent(p).path) }
+        var s = AgentSnapshot()
+        s.toolsInstalled = has("runtime/node/bin/node") && has("bin/cvr-claude") && has("engine/cli.mjs")
+        s.agentInstalled = has("reelcreator/reelcreator.mjs") && has("bin/reelcreator")
+        s.launchAgentInstalled = fm.fileExists(atPath: env.launchAgentPlist.path)
+        s.voiceInstalled = has("runtime/voicebox/Voicebox.app/Contents/MacOS/voicebox-server")
+        if let d = try? Data(contentsOf: root.appendingPathComponent("state/voicebox.json")),
+           let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any] {
+            s.voiceState = o["state"] as? String
+            if let r = o["reason"] as? String, !r.isEmpty { s.voiceReason = r }
+        }
+        if let v = try? String(contentsOf: env.setupDir.appendingPathComponent("VERSION"), encoding: .utf8) {
+            let t = v.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !t.isEmpty { s.installedBundleVersion = t }
+        }
+        if fm.fileExists(atPath: env.agentDB.path) {
+            if let db = AgentDB.read(env.agentDB) {
+                s.pairing = (db.settings["agent_id"] ?? "").isEmpty ? .notPaired : .paired
+                s.revoked = !(db.settings["revoked_at"] ?? "").isEmpty
+                s.agentName = db.settings["name"]
+                s.agentId = db.settings["agent_id"] ?? ""
+                s.serverURL = db.settings["server_url"]
+                if let t = db.settings["last_poll_at"], let ms = Double(t), ms > 0 { s.lastPollAt = Date(timeIntervalSince1970: ms / 1000) }
+                s.jobs = db.jobs
+            } else { s.pairing = .unknown }
+        }
+        s.launchd = s.launchAgentInstalled ? launchdProbe() : .notRunning
+        return s
+    }
+
+    /// The text of the menu bar item. `serverBundleVersion` is the version that the server has now, when known.
+    public static func menuState(_ s: AgentSnapshot, serverBundleVersion: String?, now: Date = Date()) -> MenuState {
+        guard s.connected else { return .notSetUp }
+        if let sv = serverBundleVersion, let iv = s.installedBundleVersion, !sv.isEmpty, sv != iv { return .needsUpdate }
+        guard s.launchd != .notRunning else { return .offline }
+        let live = s.jobs.filter { ["received", "running", "uploading", "reporting"].contains($0.status) }
+        if let j = live.first(where: { $0.status == "running" }) ?? live.first { return .working(jobText(j, more: live.count - 1)) }
+        if let t = s.lastPollAt, now.timeIntervalSince(t) < 120 { return .connected }
+        if s.pairing == .unknown && s.launchd == .running { return .connected }
+        return .offline
+    }
+
+    /// The status of one job (for "Your reel is ready"), or nil.
+    public func jobStatus(_ id: String) -> String? { AgentDB.status(env.agentDB, id) }
+
+    /// The job that the menu bar item and the Dock show: the first that runs.
+    public static func liveJob(_ s: AgentSnapshot) -> AgentJob? {
+        let live = s.jobs.filter { ["received", "running", "uploading", "reporting"].contains($0.status) }
+        return live.first(where: { $0.status == "running" }) ?? live.first
+    }
+
+    public static let reelJobs: Set<String> = ["render", "hf_render", "face_prepare", "carousel_render", "template_create", "motion_preview"]
+
+    public static func jobText(_ j: AgentJob, more: Int = 0) -> String {
+        var t = reelJobs.contains(j.type) ? "Working on a reel" : "Working on a job"
+        let stage = j.stage.replacingOccurrences(of: "_", with: " ").trimmingCharacters(in: .whitespaces)
+        if !stage.isEmpty { t += ": " + String(stage.prefix(40)) }
+        if let p = j.pct, p >= 0, p <= 100 { t += " \(p)%" }
+        if more > 0 { t += " (+\(more))" }
+        return t
+    }
+
+    /// `launchctl print` only reads the state of the service.
+    public static func launchctlState(label: String) -> LaunchdState {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/bin/launchctl")
+        p.arguments = ["print", "gui/\(getuid())/\(label)"]
+        let out = Pipe(); p.standardOutput = out; p.standardError = Pipe()
+        do { try p.run() } catch { return .unknown }
+        let data = out.fileHandleForReading.readDataToEndOfFile()
+        p.waitUntilExit()
+        if p.terminationStatus != 0 { return .notRunning }
+        let text = String(data: data, encoding: .utf8) ?? ""
+        for line in text.split(separator: "\n") {
+            let t = line.trimmingCharacters(in: .whitespaces)
+            if t.hasPrefix("state = ") { return t == "state = running" ? .running : .notRunning }
+        }
+        return .unknown
+    }
+}
+
+final class ProbeCache {
+    private var value: LaunchdState = .unknown
+    private var at = Date.distantPast
+    private let lock = NSLock()
+    func get(_ f: () -> LaunchdState) -> LaunchdState {
+        lock.lock(); defer { lock.unlock() }
+        if Date().timeIntervalSince(at) > 5 { value = f(); at = Date() }
+        return value
+    }
+}
+
+/// Reads the SQLite file of the agent with a read-only connection.
+struct AgentDB {
+    var settings: [String: String] = [:]
+    var jobs: [AgentJob] = []
+
+    static func status(_ url: URL, _ id: String) -> String? {
+        var db: OpaquePointer?
+        guard sqlite3_open_v2(url.path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK, let db else { sqlite3_close(db); return nil }
+        defer { sqlite3_close(db) }
+        sqlite3_busy_timeout(db, 400)
+        var st: OpaquePointer?
+        defer { sqlite3_finalize(st) }
+        guard sqlite3_prepare_v2(db, "SELECT status FROM jobs WHERE id = ?", -1, &st, nil) == SQLITE_OK else { return nil }
+        sqlite3_bind_text(st, 1, id, -1, unsafeBitCast(-1, to: sqlite3_destructor_type.self))
+        guard sqlite3_step(st) == SQLITE_ROW, let t = sqlite3_column_text(st, 0) else { return nil }
+        return String(cString: t)
+    }
+
+    static func read(_ url: URL) -> AgentDB? {
+        var db: OpaquePointer?
+        guard sqlite3_open_v2(url.path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK, let db else { sqlite3_close(db); return nil }
+        defer { sqlite3_close(db) }
+        sqlite3_busy_timeout(db, 400)
+        var r = AgentDB()
+        var st: OpaquePointer?
+        // The token and the identity key are not in this file (they are in the Keychain). The app reads only these keys.
+        let q1 = "SELECT key, value FROM settings WHERE key IN ('agent_id','server_url','name','revoked_at','last_poll_at')"
+        guard sqlite3_prepare_v2(db, q1, -1, &st, nil) == SQLITE_OK else { sqlite3_finalize(st); return nil }
+        while sqlite3_step(st) == SQLITE_ROW {
+            if let k = sqlite3_column_text(st, 0), let v = sqlite3_column_text(st, 1) { r.settings[String(cString: k)] = String(cString: v) }
+        }
+        sqlite3_finalize(st); st = nil
+        let q2 = "SELECT type, status, stage, pct, id FROM jobs WHERE status NOT IN ('done','failed','canceled') ORDER BY created_at LIMIT 20"
+        if sqlite3_prepare_v2(db, q2, -1, &st, nil) == SQLITE_OK {
+            while sqlite3_step(st) == SQLITE_ROW {
+                func txt(_ i: Int32) -> String { sqlite3_column_text(st, i).map { String(cString: $0) } ?? "" }
+                let pct: Int? = sqlite3_column_type(st, 3) == SQLITE_NULL ? nil : Int(sqlite3_column_int(st, 3))
+                r.jobs.append(AgentJob(id: txt(4), type: txt(0), status: txt(1), stage: txt(2), pct: pct))
+            }
+        }
+        sqlite3_finalize(st)
+        return r
+    }
+}

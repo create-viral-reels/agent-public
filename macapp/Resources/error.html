@@ -1,0 +1,28 @@
+<!doctype html>
+<!-- Create Viral Reels for Mac: shown when the panel does not load. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; font-src 'self'; script-src 'self'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Create Viral Reels</title>
+<link rel="stylesheet" href="ui.css">
+</head>
+<body>
+<header class="appbar">
+  <div class="logo"><b aria-hidden="true"><svg viewBox="0 0 10 10"><path d="M2 1.2v7.6L8.6 5z"/></svg></b><span>Create Viral Reels</span></div>
+</header>
+<main><div class="center"><div class="card empty">
+  <svg class="i big" viewBox="0 0 24 24"><path d="M2 8.5a15 15 0 0 1 20 0M5 12a10.5 10.5 0 0 1 14 0M8.5 15.5a5.5 5.5 0 0 1 7 0M12 19h.01M3 3l18 18"/></svg>
+  <b id="title">The panel did not load</b>
+  <p id="msg">Check your internet connection, then try again.</p>
+  <p class="mt6"><code id="why"></code></p>
+  <div class="row mid mt16">
+    <button type="button" class="btn primary" data-act="retryLoad">Try again</button>
+    <button type="button" class="btn ghost" data-act="openSetup">Setup of this Mac</button>
+  </div>
+  <p class="hint mt16">Your Mac agent continues to work when this window has no connection.</p>
+</div></div></main>
+<script src="error.js"></script>
+</body>
+</html>

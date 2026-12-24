@@ -1,0 +1,409 @@
+import Foundation
+
+/// Does the setup steps. It uses the same installer as the Terminal command: it downloads the bundle that the server
+/// serves for /install.sh, unpacks it to the same folder and runs the same agent/setup.sh commands.
+/// It never starts a step by itself for a Mac that already has a connected agent.
+public final class SetupEngine {
+    public let env: AppEnvironment
+    public let log: AppLog
+    public var detector: AgentDetector
+    /// Called after each change, on the queue of the engine.
+    public var onChange: (() -> Void)?
+
+    private let q = DispatchQueue(label: "cvr.setup")
+    private var persisted: PersistedSetup
+    private var interrupted: StepID?
+    private var runtime: StepRuntime?
+    private var signedIn: Bool?
+    private var userEmail = ""
+    private var pairing: (code: String, url: String)?
+    private var manifest: Manifest?
+    private var runner: ScriptRunner?
+    private var downloader: FileDownloader?
+    private var tracker: InstallTracker?
+    private var startedAt = Date()
+    private var ticker: DispatchSourceTimer?
+    private var bundleShare = 0.0        // the part of the tools step that is the bundle download (0…1)
+    private var stopping = false
+
+    public init(env: AppEnvironment, log: AppLog) {
+        self.env = env; self.log = log
+        detector = AgentDetector(env: env)
+        persisted = PersistedSetup.load(env.stateFile)
+        if let r = persisted.running { interrupted = r; persisted.running = nil; persisted.save(env.stateFile) }
+    }
+
+    // ---------------------------------------------------------------- reading
+
+    public func setAuth(_ ok: Bool?, email: String = "") { q.async { if self.signedIn != ok || self.userEmail != email { self.signedIn = ok; self.userEmail = email; self.changed() } } }
+
+    public func view() -> SetupView { q.sync { computeView() } }
+    private func computeView() -> SetupView {
+        SetupModel.compute(snapshot: detector.snapshot(), signedIn: signedIn, persisted: persisted, runtime: runtime, interrupted: interrupted)
+    }
+
+    public var currentManifest: Manifest? { q.sync { manifest } }
+    public var isBusy: Bool { q.sync { runtime != nil } }
+
+    /// The state that the setup page shows, as JSON-ready values.
+    public func viewJSON() -> [String: Any] {
+        q.sync { SetupEngine.json(computeView(), env: env, signedIn: signedIn, email: userEmail, busy: runtime != nil, pairing: pairing, update: updateOffered()) }
+    }
+
+    // The update question of the setup page: the server has a newer agent than this Mac ("Needs update").
+    // "Later" hides it until the user opens the setup again from the panel or from the menu.
+    private var updateDismissed = false
+    private func updateOffered() -> Bool {
+        runtime == nil && !updateDismissed && !env.isLiveHook
+            && AgentDetector.menuState(detector.snapshot(), serverBundleVersion: manifest?.bundleVersion) == .needsUpdate
+    }
+    public func offerUpdate() { q.async { if self.updateDismissed { self.updateDismissed = false; self.changed() } } }
+    public func dismissUpdate() { q.async { self.updateDismissed = true; self.changed() } }
+
+    public static func json(_ v: SetupView, env: AppEnvironment, signedIn: Bool?, email: String, busy: Bool, pairing: (code: String, url: String)?, update: Bool = false) -> [String: Any] {
+        var o: [String: Any] = [
+            "update": update,
+            "appVersion": appVersion, "server": env.serverOrigin, "overallPercent": v.overallPercent,
+            "complete": v.complete, "existingAgent": v.existingAgent, "busy": busy,
+            "signedIn": signedIn as Any? ?? NSNull(), "email": email,
+            "steps": v.steps.map { s -> [String: Any] in
+                ["id": s.id.rawValue, "title": s.title, "status": s.status.rawValue, "percent": s.percent, "detail": s.detail,
+                 "error": s.error as Any? ?? NSNull(), "size": s.size as Any? ?? NSNull(), "optional": s.optional,
+                 "enabled": s.enabled, "interrupted": s.interrupted]
+            },
+        ]
+        o["next"] = v.next?.rawValue ?? NSNull()
+        if let p = pairing { o["pairing"] = ["code": p.code, "url": p.url] } else { o["pairing"] = NSNull() }
+        return o
+    }
+
+    private func changed() { onChange?() }
+    private func save() { persisted.save(env.stateFile) }
+
+    // ---------------------------------------------------------------- actions
+
+    /// Starts a step that the user asked for. Does nothing when another step runs.
+    public func start(_ step: StepID) {
+        q.async {
+            guard self.runtime == nil, !self.stopping else { return }
+            let v = self.computeView()
+            guard let s = v.steps.first(where: { $0.id == step }), s.enabled, [.tools, .connect, .voice].contains(step) else { return }
+            self.begin(step)
+        }
+    }
+
+    /// Continues the step that ran when the app closed. Returns immediately.
+    public func resumeIfInterrupted() {
+        q.async {
+            guard let step = self.interrupted, self.runtime == nil else { return }
+            let v = self.computeView()
+            if let s = v.steps.first(where: { $0.id == step }), s.enabled { self.log.write("setup: continue \(step.rawValue) after a restart"); self.begin(step) }
+            else { self.interrupted = nil; self.changed() }
+        }
+    }
+
+    public func skipVoice() { q.async { self.persisted.voiceSkipped = true; self.persisted.errors[StepID.voice.rawValue] = nil; self.save(); self.changed() } }
+    public func markFinished() { q.async { if !self.persisted.finishedOnce { self.persisted.finishedOnce = true; self.save() } } }
+
+    /// The user asked for an update of an agent that is already on this Mac: the same two commands as the Terminal command.
+    public func updateAgent() {
+        q.async {
+            guard self.runtime == nil, !self.stopping, self.detector.snapshot().connected else { return }
+            self.log.write("setup: update of the agent asked by the user")
+            self.updating = true
+            self.begin(.tools)   // a new bundle when the server has one, then install and reelcreator-install
+        }
+    }
+    private var updating = false
+
+    /// Stops the step that runs (the app quits). The step continues at the next start.
+    public func stop() {
+        q.sync {
+            stopping = true
+            ticker?.cancel(); ticker = nil
+            downloader?.cancel()
+            runner?.terminate()
+        }
+    }
+
+    public func refreshManifest(_ done: ((Manifest?) -> Void)? = nil) {
+        fetchManifest { m in self.q.async { if let m { self.manifest = m }; done?(m); self.changed() } }
+    }
+
+    // ---------------------------------------------------------------- one step
+
+    private func begin(_ step: StepID) {
+        // The live hook drives the app on the real home of the user: no download and no installer, so the agent stays as it is.
+        if env.isLiveHook { updating = false; log.write("setup: the live hook does not start \(step.rawValue)"); return }
+        interrupted = nil
+        runtime = StepRuntime(step: step)
+        persisted.running = step
+        persisted.errors[step.rawValue] = nil
+        if step == .voice { persisted.voiceSkipped = false }
+        save()
+        startedAt = Date()
+        bundleShare = 0; phaseBase = 0
+        tracker = nil
+        pairing = nil
+        log.write("setup: start \(step.rawValue)")
+        startTicker()
+        changed()
+        switch step {
+        case .connect:
+            phases = [Phase(args: ["connect", "--server", env.serverOrigin], plan: InstallPlans.connect, share: 1)]
+            getManifest(step)
+        case .tools:
+            phases = [Phase(args: ["install"], plan: InstallPlans.tools, share: 0.97),
+                      Phase(args: ["reelcreator-install", "--server", env.serverOrigin], plan: InstallPlans.startAgent, share: 0.03)]
+            getManifest(step)
+        case .voice:
+            phases = [Phase(args: ["voicebox-install"], plan: InstallPlans.voice, share: 1)]
+            bundleShare = 0
+            nextPhase()
+        default: break
+        }
+    }
+
+    private func end(_ step: StepID, error: String?) {
+        ticker?.cancel(); ticker = nil
+        runner = nil; downloader = nil; tracker = nil
+        runtime = nil
+        pairing = nil
+        if stopping {
+            // The app quits: keep `running` in the file, so the next start continues this step.
+            log.write("setup: \(step.rawValue) stopped because the app quits")
+            log.flush(); return
+        }
+        persisted.running = nil
+        if let error { persisted.errors[step.rawValue] = error; log.write("setup: \(step.rawValue) failed: \(error)") }
+        else {
+            persisted.errors[step.rawValue] = nil
+            if step == .tools { persisted.toolsCompleted = true }
+            log.write("setup: \(step.rawValue) done")
+        }
+        save()
+        changed()
+        if step == .tools { updating = false }
+    }
+
+    private func startTicker() {
+        let t = DispatchSource.makeTimerSource(queue: q)
+        t.schedule(deadline: .now() + 1, repeating: 1)
+        t.setEventHandler { [weak self] in self?.tick() }
+        t.resume(); ticker = t
+    }
+
+    /// Each second: the size of the download that setup.sh writes (ROOT/tmp/*.part), and the time left.
+    private func tick() {
+        guard var r = runtime else { return }
+        if let tr = tracker {
+            var part: Int64 = 0
+            let tmp = env.agentRoot.appendingPathComponent("tmp")
+            if let items = try? FileManager.default.contentsOfDirectory(at: tmp, includingPropertiesForKeys: [.fileSizeKey]) {
+                for f in items where f.pathExtension == "part" {
+                    if let n = (try? f.resourceValues(forKeys: [.fileSizeKey]))?.fileSize { part = max(part, Int64(n)) }
+                }
+            }
+            let cur = tr.current < tr.milestones.count ? tr.milestones[tr.current] : nil
+            r.fraction = max(r.fraction, scriptBase + scriptSpan * tr.fraction(partBytes: part))
+            r.activity = tr.activity
+            if let c = cur, c.partBytes > 0, part > 0 { r.bytesDone = min(part, c.partBytes); r.bytesTotal = c.partBytes; r.sizeLeft = nil; r.totalIsExact = false }
+            else {
+                // No single download now: the weights of the plan are about the MB that each part gets.
+                r.bytesDone = nil; r.bytesTotal = nil
+                let left = tr.milestones.dropFirst(tr.current).reduce(0) { $0 + $1.weight }
+                r.sizeLeft = left >= 1 ? Int64(left * 1_000_000) : nil
+            }
+        }
+        let el = Date().timeIntervalSince(startedAt)
+        if r.fraction > 0.03, r.fraction < 1, el > 5 { r.etaSeconds = Int(el * (1 - r.fraction) / r.fraction) } else { r.etaSeconds = nil }
+        if r != runtime { runtime = r; changed() }
+    }
+
+    // ---------------------------------------------------------------- tools: manifest, bundle, unpack, install
+
+    private func fetchManifest(_ done: @escaping (Manifest?) -> Void) {
+        let c = URLSessionConfiguration.ephemeral
+        c.timeoutIntervalForRequest = 20
+        let s = URLSession(configuration: c)
+        s.dataTask(with: env.serverURL("/install/manifest.json")) { d, resp, _ in
+            if let d, (resp as? HTTPURLResponse)?.statusCode == 200, let m = Manifest.parse(json: d) { done(m); return }
+            // A server that does not have the manifest yet: the checksum is in /install.sh.
+            s.dataTask(with: self.env.serverURL("/install.sh")) { d2, resp2, _ in
+                if let d2, (resp2 as? HTTPURLResponse)?.statusCode == 200, let t = String(data: d2, encoding: .utf8) { done(Manifest.parse(installScript: t)) }
+                else { done(nil) }
+            }.resume()
+        }.resume()
+    }
+
+    private struct Phase { let args: [String]; let plan: [Milestone]; let share: Double }
+    private var phases: [Phase] = []
+    private var phaseBase = 0.0
+
+    /// Runs the next setup.sh command of the step, or ends the step with success.
+    private func nextPhase() {
+        guard let step = runtime?.step else { return }
+        guard !phases.isEmpty else { end(step, error: nil); return }
+        let ph = phases.removeFirst()
+        let span = (1 - bundleShare) * ph.share
+        runSetup(ph.args, plan: ph.plan, base: phaseBase, span: span)
+        phaseBase += span
+    }
+
+    private func getManifest(_ step: StepID) {
+        runtime?.activity = "Checking the server"
+        changed()
+        fetchManifest { m in
+            self.q.async {
+                guard self.runtime?.step == step, !self.stopping else { return }
+                guard let m else { self.end(step, error: "The app cannot reach the server. Check your internet connection, then try again."); return }
+                self.manifest = m
+                let fm = FileManager.default
+                let have = (try? String(contentsOf: self.env.setupDir.appendingPathComponent("SHA256"), encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines)
+                if have == m.bundleSHA256, fm.fileExists(atPath: self.env.setupScript.path) {
+                    self.bundleShare = 0; self.phaseBase = 0
+                    self.nextPhase()
+                } else {
+                    let scriptW = self.phases.reduce(0) { $0 + $1.plan.reduce(0) { $0 + $1.weight } * $1.share }
+                    let bundleW = Double(m.bundleBytes ?? InstallSizes.bundle) / 1_000_000
+                    self.bundleShare = bundleW / (bundleW + scriptW); self.phaseBase = self.bundleShare
+                    self.bundleDownload(step, m)
+                }
+            }
+        }
+    }
+
+    private func bundleDownload(_ step: StepID, _ m: Manifest) {
+        let part = env.downloadsDir.appendingPathComponent("cvr-agent.tar.gz.part")
+        // A part file of a different bundle is of no use.
+        let tag = env.downloadsDir.appendingPathComponent("cvr-agent.sha256")
+        if (try? String(contentsOf: tag, encoding: .utf8)) != m.bundleSHA256 { try? FileManager.default.removeItem(at: part) }
+        try? FileManager.default.createDirectory(at: env.downloadsDir, withIntermediateDirectories: true)
+        try? m.bundleSHA256.write(to: tag, atomically: true, encoding: .utf8)
+        runtime?.activity = "The agent and the reel engine"
+        let d = FileDownloader(); downloader = d
+        d.download(env.serverURL("/install/cvr-agent.tar.gz"), to: part, sha256: m.bundleSHA256, progress: { got, total in
+            self.q.async {
+                guard var r = self.runtime, r.step == step else { return }
+                let t = total ?? m.bundleBytes ?? InstallSizes.bundle
+                r.bytesDone = got; r.bytesTotal = t; r.totalIsExact = total != nil || m.bundleBytes != nil
+                r.fraction = max(r.fraction, self.bundleShare * min(1, Double(got) / Double(max(1, t))))
+                self.runtime = r
+            }
+        }, completion: { res in
+            self.q.async {
+                guard self.runtime?.step == step else { return }
+                self.downloader = nil
+                switch res {
+                case .failure(let e):
+                    self.end(step, error: e.message)
+                case .success(let file):
+                    self.runtime?.bytesDone = nil; self.runtime?.bytesTotal = nil; self.runtime?.totalIsExact = false
+                    if let err = self.unpack(file, sha: m.bundleSHA256) { self.end(step, error: err) } else { self.nextPhase() }
+                }
+            }
+        })
+    }
+
+    /// The same as install.sh: unpack to "<dest>.new", check it, then replace the folder.
+    private func unpack(_ file: URL, sha: String) -> String? {
+        let fm = FileManager.default
+        let dest = env.setupDir, new = URL(fileURLWithPath: dest.path + ".new")
+        try? fm.removeItem(at: new)
+        do { try fm.createDirectory(at: new, withIntermediateDirectories: true) } catch { return "The folder for the installer could not be made." }
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/tar")
+        p.arguments = ["-xzf", file.path, "-C", new.path]
+        p.standardOutput = Pipe(); p.standardError = Pipe()
+        do { try p.run() } catch { return "The installer could not be unpacked." }
+        p.waitUntilExit()
+        guard p.terminationStatus == 0,
+              fm.fileExists(atPath: new.appendingPathComponent("agent/setup.sh").path),
+              fm.fileExists(atPath: new.appendingPathComponent("engine/cli.mjs").path) else {
+            try? fm.removeItem(at: new); try? fm.removeItem(at: file)
+            return "The installer from the server is not complete. Try again."
+        }
+        try? sha.write(to: new.appendingPathComponent("SHA256"), atomically: true, encoding: .utf8)
+        try? fm.removeItem(at: dest)
+        do { try fm.moveItem(at: new, to: dest) } catch { return "The installer could not be put in place." }
+        try? fm.removeItem(at: file)
+        return nil
+    }
+
+    // ---------------------------------------------------------------- agent/setup.sh
+
+    private var scriptBase = 0.0, scriptSpan = 1.0
+
+    private func runSetup(_ args: [String], plan: [Milestone], base: Double, span: Double) {
+        guard let step = runtime?.step else { return }
+        let script = env.setupScript
+        guard FileManager.default.fileExists(atPath: script.path) else {
+            end(step, error: "The installer is not on this Mac. Try again: the app gets it from the server."); return
+        }
+        // A test home never runs a script from outside that home.
+        if env.isTestHome, env.isLiveHook || !script.path.hasPrefix(env.home.path + "/") { end(step, error: "test home: refused a script outside it"); return }
+        scriptBase = base; scriptSpan = span
+        tracker = InstallTracker(plan)
+        let pe = ProcessInfo.processInfo.environment
+        var e: [String: String] = [
+            "HOME": env.home.path, "USER": pe["USER"] ?? NSUserName(), "LOGNAME": pe["LOGNAME"] ?? NSUserName(),
+            "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "LANG": "en_US.UTF-8", "TMPDIR": pe["TMPDIR"] ?? "/tmp",
+            // The app shows the code and opens the approval page in its own window.
+            "CVR_PAIR_NO_OPEN": "1",
+        ]
+        // The free voice is its own, optional step. An installed voice stays as it is (the installer then only checks it).
+        if step != .voice, !detector.snapshot().voiceInstalled { e["CVR_SKIP_VOICEBOX"] = "1" }
+        let r = ScriptRunner(executable: "/bin/bash", args: [script.path] + args, env: e, cwd: env.home.path)
+        r.onLine = { [weak self] raw in self?.q.async { self?.handleLine(raw) } }
+        r.onExit = { [weak self] code in self?.q.async { self?.handleExit(step, code) } }
+        runner = r
+        do { try r.start() } catch { end(step, error: "The installer did not start: \(error.localizedDescription)") }
+    }
+
+    private func handleLine(_ raw: String) {
+        guard runtime != nil else { return }
+        let line = InstallParser.parse(raw)
+        switch line {
+        case .pairingCode(let c):
+            pairing = (c, pairing?.url ?? ""); log.write("setup: the Mac shows a pairing code")   // the code itself is not written
+        case .verifyURL(let u):
+            // Only a page of this server opens in the window.
+            if u.hasPrefix(env.serverOrigin + "/") { pairing = (pairing?.code ?? "", u) }
+        default: break
+        }
+        tracker?.feed(line)
+        if case .fail(let m) = line { log.write("setup: ✗ \(Self.scrub(m))") }
+        if case .step(let m) = line { log.write("setup: \(Self.scrub(m))") }
+        if let tr = tracker, var r = runtime {
+            r.fraction = max(r.fraction, scriptBase + scriptSpan * tr.fraction())
+            r.activity = tr.activity
+            runtime = r
+        }
+        changed()
+    }
+
+    private func handleExit(_ step: StepID, _ code: Int32) {
+        guard runtime?.step == step else { return }
+        let tr = tracker
+        if code == 0 {
+            if step == .voice {
+                let s = detector.snapshot()
+                if !s.voiceInstalled {
+                    end(step, error: "The free voice did not install: " + (s.voiceReason ?? tr?.lastWarn ?? "the reason is not known") + ". Reels still work with the other voices."); return
+                }
+            }
+            nextPhase()
+        } else {
+            var msg = tr?.lastFail ?? tr?.lastWarn ?? "The installer stopped (code \(code))."
+            msg = Self.scrub(msg)
+            end(step, error: msg)
+        }
+    }
+
+    /// Error text for the screen and the log: the home folder becomes "~", and the text stays short.
+    static func scrub(_ s: String) -> String {
+        var t = s.replacingOccurrences(of: NSHomeDirectory(), with: "~")
+        t = t.replacingOccurrences(of: "rc_at_[A-Za-z0-9_-]+", with: "rc_at_…", options: .regularExpression)
+        return String(t.prefix(400))
+    }
+}

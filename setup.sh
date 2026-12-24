@@ -30,6 +30,9 @@
 #   setup.sh reelcreator-install --server <url> [--name "Studio Mac"]
 #                                              copy agent/reelcreator into ROOT, write ROOT/bin/reelcreator,
 #                                              pair if not paired yet, run it as a LaunchAgent; idempotent
+#   setup.sh connect --server <url> [--name N] pair this Mac before the render tools are there (the Mac app does this
+#                                              first): Node and the agent code only, then the pairing code. It does
+#                                              not start the agent: install and reelcreator-install do the rest
 #   setup.sh reelcreator-uninstall             unpair, stop and remove the LaunchAgent and ROOT/reelcreator*
 #   setup.sh reelcreator <args…>               run the agent CLI (pair|run|status|doctor|unpair|logs)
 #   setup.sh pair [--server <url>] [--name N]  same as: setup.sh reelcreator pair …
@@ -103,11 +106,13 @@ STATE="$ROOT/state"
 CACHE="$ROOT/cache"
 TMP="$ROOT/tmp"
 SKILL_DST="$CLAUDE_HOME/skills/$SKILL_NAME"
-SERVE_LABEL="com.createviralreels.render"
+SERVE_LABEL_DEFAULT="com.createviralreels.render"
+SERVE_LABEL="${CVR_SERVE_LABEL:-$SERVE_LABEL_DEFAULT}"
 SERVE_PLIST="$HOME/Library/LaunchAgents/$SERVE_LABEL.plist"
 SERVE_PORT="${CVR_SERVE_PORT:-8790}"
 # reelcreator (contract §1, §9.2). CVR_REELCREATOR_LABEL / CVR_REELCREATOR_SRC exist for tests only.
-RC_LABEL="${CVR_REELCREATOR_LABEL:-com.createviralreels.reelcreator}"
+RC_LABEL_DEFAULT="com.createviralreels.reelcreator"
+RC_LABEL="${CVR_REELCREATOR_LABEL:-$RC_LABEL_DEFAULT}"
 RC_PLIST="$HOME/Library/LaunchAgents/$RC_LABEL.plist"
 RC_DIR="$ROOT/reelcreator"
 RC_STATE="$ROOT/reelcreator-state"
@@ -132,6 +137,20 @@ elif [ ! -f "$REPO_ENGINE/cli.mjs" ] && [ -f "$SCRIPT_DIR/../saas/engine/cli.mjs
 fi
 SKILL_SRC="$SCRIPT_DIR/skills/$SKILL_NAME"
 RC_SRC="${CVR_REELCREATOR_SRC:-$SCRIPT_DIR/reelcreator}"
+
+# One user has one launchd domain and one login Keychain. The two labels above and the Keychain service "reelcreator"
+# are thus shared by each HOME and each CVR_ROOT of this user. Only the main installation (the home folder of the
+# user account and the default ROOT) can use them. A second installation (a test, a different HOME or CVR_ROOT)
+# never stops, replaces or removes the LaunchAgents of the main one, and never deletes its Keychain items. To give
+# a second installation its own LaunchAgent, set CVR_REELCREATOR_LABEL / CVR_SERVE_LABEL to a different label.
+MAIN_HOME="$(/usr/bin/id -P 2>/dev/null | awk -F: '{print $9}' || true)"
+[ -n "$MAIN_HOME" ] || MAIN_HOME="$HOME"
+is_main_install() {
+  [ "${HOME%/}" = "${MAIN_HOME%/}" ] && [ "${ROOT%/}" = "${MAIN_HOME%/}/Library/Application Support/CreateViralReels" ]
+}
+rc_owns_label()    { is_main_install || [ "$RC_LABEL" != "$RC_LABEL_DEFAULT" ]; }
+serve_owns_label() { is_main_install || [ "$SERVE_LABEL" != "$SERVE_LABEL_DEFAULT" ]; }
+NOT_MAIN="this is not the main installation ($ROOT)"
 
 ok()   { printf '  \033[32m✓\033[0m %s\n' "$*"; }
 info() { printf '  · %s\n' "$*"; }
@@ -694,6 +713,7 @@ cmd_serve() {
 
 cmd_serve_install() {
   preflight
+  serve_owns_label || die "$NOT_MAIN: it cannot replace the LaunchAgent $SERVE_LABEL. Set CVR_SERVE_LABEL to a different label"
   [ -x "$BIN/cvr-reel" ] || die "not installed; run: $0 install"
   grep -q "'serve'" "$ENGINE/cli.mjs" 2>/dev/null || die "the installed engine has no serve command; run: $0 install"
   mkdir -p "$HOME/Library/LaunchAgents" "$STATE"
@@ -753,6 +773,7 @@ EOF
 
 # bootout is asynchronous: wait (up to ~15 s) until the job is gone so a following bootstrap succeeds.
 serve_unload() {
+  serve_owns_label || return 0
   serve_loaded || return 0
   launchctl bootout "gui/$(id -u)/$SERVE_LABEL" 2>/dev/null || true
   local i=0
@@ -760,12 +781,14 @@ serve_unload() {
 }
 
 cmd_serve_uninstall() {
+  serve_owns_label || { info "$NOT_MAIN: the LaunchAgent $SERVE_LABEL stays as it is"; return 0; }
   serve_unload
   if [ -f "$SERVE_PLIST" ]; then rm -f "$SERVE_PLIST"; ok "removed LaunchAgent $SERVE_LABEL"; else info "LaunchAgent $SERVE_LABEL not installed"; fi
 }
 
 # After an engine refresh, restart a loaded render server so it runs the new code.
 restart_serve_if_loaded() {
+  serve_owns_label || return 0
   if [ -f "$SERVE_PLIST" ] && serve_loaded; then
     launchctl kickstart -k "gui/$(id -u)/$SERVE_LABEL" >/dev/null 2>&1 && ok "render server restarted with the new engine" \
       || warn "could not restart the render server; run: $0 serve-install"
@@ -779,6 +802,7 @@ rc_loaded() { launchctl print "gui/$(id -u)/$RC_LABEL" >/dev/null 2>&1; }
 # gives it back to the server (no attempt used). launchd kills it after ExitTimeOut (RC_EXIT_TIMEOUT, 45 s): wait longer.
 RC_EXIT_TIMEOUT=45
 rc_unload() {
+  rc_owns_label || return 0
   rc_loaded || return 0
   launchctl bootout "gui/$(id -u)/$RC_LABEL" 2>/dev/null || true
   local i=0
@@ -801,6 +825,8 @@ EOF_V
 }
 
 # rc_paired_info: "<agent_id>\t<server_url>" from the agent's SQLite settings (empty fields when not paired).
+# A Mac that the user removed in the web app (the agent wrote revoked_at) is not paired: the id is empty, so
+# connect and reelcreator-install pair it again.
 rc_paired_info() {
   [ -f "$RC_DB" ] || { printf '\t\n'; return 0; }
   "$NODE_DIR/bin/node" --disable-warning=ExperimentalWarning -e '
@@ -808,9 +834,22 @@ rc_paired_info() {
       const { DatabaseSync } = require("node:sqlite");
       const db = new DatabaseSync(process.argv[1], { readOnly: true });
       const r = {};
-      for (const x of db.prepare("SELECT key, value FROM settings WHERE key IN (?, ?)").all("agent_id", "server_url")) r[x.key] = x.value;
-      console.log((r.agent_id || "") + "\t" + (r.server_url || ""));
+      for (const x of db.prepare("SELECT key, value FROM settings WHERE key IN (?, ?, ?)").all("agent_id", "server_url", "revoked_at")) r[x.key] = x.value;
+      if (r.revoked_at) console.log("\t");
+      else console.log((r.agent_id || "") + "\t" + (r.server_url || ""));
     } catch { console.log("\t"); }' "$RC_DB" 2>/dev/null || printf '\t\n'
+}
+
+# valid_server <url>: https, or http only for this Mac. The host is compared exactly: localhost or 127.0.0.1, with an
+# optional port. "http://localhost.example.com" and "http://localhost@example.com" are refused.
+valid_server() {
+  case "$1" in https://?*) return 0 ;; http://?*) ;; *) return 1 ;; esac
+  local rest="${1#http://}" hostport host port=""
+  hostport="${rest%%/*}"; host="${hostport%%:*}"
+  [ "$hostport" = "$host" ] || port="${hostport#*:}"
+  case "$host" in localhost|127.0.0.1) ;; *) return 1 ;; esac
+  case "$port" in *[!0-9]*) return 1 ;; esac
+  [ "$hostport" = "$host" ] || [ -n "$port" ]
 }
 
 norm_url() { local u="$1"; while [ "${u%/}" != "$u" ]; do u="${u%/}"; done; printf '%s' "$u"; }
@@ -835,6 +874,7 @@ rc_copy() {
 }
 
 rc_write_plist() {
+  rc_owns_label || die "$NOT_MAIN: it cannot replace the LaunchAgent $RC_LABEL"
   mkdir -p "$HOME/Library/LaunchAgents"
   local node mjs root wd lo le path
   node="$(xml_escape "$NODE_DIR/bin/node")"; mjs="$(xml_escape "$RC_DIR/reelcreator.mjs")"
@@ -896,6 +936,72 @@ EOF
   mv -f "$RC_PLIST.new" "$RC_PLIST"
 }
 
+# rc_pair <server> <name>: show the pairing code and wait for the approval. CVR_PAIR_NO_OPEN=1 (the Mac app sets it)
+# leaves the browser closed: the app shows the code and opens the approval page in its own window.
+rc_pair() {
+  local server="$1" name="$2" pinfo id
+  local args=(pair --server "$server")
+  [ -z "$name" ] || args+=(--name "$name")
+  [ "${CVR_PAIR_NO_OPEN:-0}" != "1" ] || args+=(--no-open)
+  step "Pair this Mac (approve the code in the web app)"
+  "$BIN/reelcreator" "${args[@]}" || die "pairing did not finish"
+  pinfo="$(rc_paired_info)"; id="${pinfo%%	*}"
+  [ -n "$id" ] || die "pairing did not store an agent id in $RC_DB"
+  ok "paired (agent $id)"
+}
+
+# connect: pair first, with the smallest download (Node and the agent code). The agent is not started here, because
+# the render tools are not there yet. Idempotent: a Mac that is paired with this server stays as it is.
+cmd_connect() {
+  local server="" name=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --server) [ $# -ge 2 ] || die "--server needs a URL"; server="$2"; shift 2 ;;
+      --name)   [ $# -ge 2 ] || die "--name needs a value"; name="$2"; shift 2 ;;
+      *) die "unknown connect option: $1" ;;
+    esac
+  done
+  [ -n "$server" ] || die "usage: $0 connect --server <url> [--name \"Studio Mac\"]"
+  valid_server "$server" || die "--server must be https:// (or http://localhost for dev)"
+  server="$(norm_url "$server")"
+  preflight
+  step "Connect this Mac -> $ROOT (server $server)"
+  make_dirs
+  install_node "$(detect_arch)"
+  local pinfo id cur
+  pinfo="$(rc_paired_info)"; id="${pinfo%%	*}"; cur="$(norm_url "${pinfo#*	}")"
+  if [ -n "$id" ] && [ "$cur" = "$server" ]; then
+    ok "already paired with $server (agent $id)"; return 0
+  elif [ -n "$id" ]; then
+    die "this Mac is paired with $cur, not $server. Run: $0 reelcreator unpair   then run this again"
+  fi
+  # Not paired, or removed in the web app. A LaunchAgent of an earlier setup is stopped for the pairing (a running
+  # agent must not hold the database) and started again after it. A paired Mac never comes here.
+  local again=0
+  if [ -f "$RC_PLIST" ] && rc_owns_label; then again=1; fi
+  rc_unload
+  rc_copy
+  write_rc_wrapper
+  rc_pair "$server" "$name"
+  if [ "$again" = 1 ] && [ -x "$BIN/cvr-claude" ]; then rc_start; fi
+}
+
+# rc_start: load the LaunchAgent and wait until the agent runs.
+rc_start() {
+  launchctl enable "gui/$(id -u)/$RC_LABEL" 2>/dev/null || true
+  launchctl bootstrap "gui/$(id -u)" "$RC_PLIST" 2>/dev/null \
+    || { sleep 2; launchctl bootstrap "gui/$(id -u)" "$RC_PLIST"; } \
+    || die "launchctl bootstrap failed (see $RC_LOGS/reelcreator.err.log)"
+  local i=0 st=""
+  while [ $i -lt 20 ]; do
+    st="$(launchctl print "gui/$(id -u)/$RC_LABEL" 2>/dev/null | awk '/^[[:space:]]*state = /{print $3; exit}')"
+    [ "$st" = "running" ] && break
+    sleep 0.5; i=$((i + 1))
+  done
+  [ "$st" = "running" ] || die "reelcreator is not running (state: ${st:-unknown}); see $RC_LOGS/reelcreator.err.log"
+  ok "LaunchAgent $RC_LABEL running (starts at login, restarts after a crash)"
+}
+
 cmd_reelcreator_install() {
   local server="" name=""
   while [ $# -gt 0 ]; do
@@ -906,11 +1012,12 @@ cmd_reelcreator_install() {
     esac
   done
   [ -n "$server" ] || die "usage: $0 reelcreator-install --server <url> [--name \"Studio Mac\"]"
-  case "$server" in http://localhost*|http://127.0.0.1*|https://*) ;; *) die "--server must be https:// (or http://localhost for dev)" ;; esac
+  valid_server "$server" || die "--server must be https:// (or http://localhost for dev)"
   server="$(norm_url "$server")"
   preflight
   command -v plutil >/dev/null 2>&1 || die "missing system tool: plutil"
   command -v launchctl >/dev/null 2>&1 || die "missing system tool: launchctl"
+  rc_owns_label || die "$NOT_MAIN: it cannot stop or replace the LaunchAgent $RC_LABEL. Set CVR_REELCREATOR_LABEL to a different label"
   rc_require_runtime
   step "reelcreator -> $ROOT (server $server)"
   rc_copy
@@ -930,31 +1037,12 @@ cmd_reelcreator_install() {
     die "this Mac is paired with $cur, not $server. Run: $0 reelcreator unpair   then run this again"
   else
     rc_unload   # a running agent must not hold the database while pairing
-    step "Pair this Mac (approve the code in the web app)"
-    if [ -n "$name" ]; then
-      "$BIN/reelcreator" pair --server "$server" --name "$name" || die "pairing did not finish"
-    else
-      "$BIN/reelcreator" pair --server "$server" || die "pairing did not finish"
-    fi
-    pinfo="$(rc_paired_info)"; id="${pinfo%%	*}"
-    [ -n "$id" ] || die "pairing did not store an agent id in $RC_DB"
-    ok "paired (agent $id)"
+    rc_pair "$server" "$name"
   fi
 
   rc_write_plist
   rc_unload
-  launchctl enable "gui/$(id -u)/$RC_LABEL" 2>/dev/null || true
-  launchctl bootstrap "gui/$(id -u)" "$RC_PLIST" 2>/dev/null \
-    || { sleep 2; launchctl bootstrap "gui/$(id -u)" "$RC_PLIST"; } \
-    || die "launchctl bootstrap failed (see $RC_LOGS/reelcreator.err.log)"
-  local i=0 st=""
-  while [ $i -lt 20 ]; do
-    st="$(launchctl print "gui/$(id -u)/$RC_LABEL" 2>/dev/null | awk '/^[[:space:]]*state = /{print $3; exit}')"
-    [ "$st" = "running" ] && break
-    sleep 0.5; i=$((i + 1))
-  done
-  [ "$st" = "running" ] || die "reelcreator is not running (state: ${st:-unknown}); see $RC_LOGS/reelcreator.err.log"
-  ok "LaunchAgent $RC_LABEL running (starts at login, restarts after a crash)"
+  rc_start
   info "status: \"$BIN/reelcreator\" status    logs: $RC_LOGS/reelcreator.log"
 }
 
@@ -969,10 +1057,15 @@ cmd_reelcreator_uninstall() {
     fi
   fi
   rc_unload
-  if [ -f "$RC_PLIST" ]; then rm -f "$RC_PLIST"; ok "removed LaunchAgent $RC_LABEL"; else info "LaunchAgent $RC_LABEL not installed"; fi
-  # The agent's Keychain items (identity key, agent token). Missing items are fine.
-  security delete-generic-password -s reelcreator -a identity-key >/dev/null 2>&1 || true
-  security delete-generic-password -s reelcreator -a agent-token >/dev/null 2>&1 || true
+  if ! rc_owns_label; then info "$NOT_MAIN: the LaunchAgent $RC_LABEL stays as it is"
+  elif [ -f "$RC_PLIST" ]; then rm -f "$RC_PLIST"; ok "removed LaunchAgent $RC_LABEL"; else info "LaunchAgent $RC_LABEL not installed"; fi
+  # The agent's Keychain items (identity key, agent token). Missing items are fine. They belong to the main installation.
+  if is_main_install; then
+    security delete-generic-password -s reelcreator -a identity-key >/dev/null 2>&1 || true
+    security delete-generic-password -s reelcreator -a agent-token >/dev/null 2>&1 || true
+  else
+    info "$NOT_MAIN: the Keychain items of the main agent stay as they are"
+  fi
   rm -rf "${RC_DIR:?}" "${RC_STATE:?}" "$BIN/reelcreator"
   ok "removed $RC_DIR, $RC_STATE and $BIN/reelcreator"
 }
@@ -1025,6 +1118,7 @@ cmd_reelcreator() {
 }
 
 restart_rc_if_loaded() {
+  rc_owns_label || return 0
   if [ -f "$RC_PLIST" ] && rc_loaded; then
     if launchctl kickstart -k "gui/$(id -u)/$RC_LABEL" >/dev/null 2>&1; then ok "reelcreator restarted"
     else warn "could not restart reelcreator; run: $0 reelcreator-install --server <url>"; fi
@@ -1335,6 +1429,7 @@ main() {
     serve-install)   cmd_serve_install ;;
     serve-uninstall) cmd_serve_uninstall ;;
     uninstall) cmd_uninstall "$@" ;;
+    connect)   cmd_connect "$@" ;;
     reelcreator-install)   cmd_reelcreator_install "$@" ;;
     reelcreator-uninstall) preflight; cmd_reelcreator_uninstall ;;
     reelcreator) cmd_reelcreator "$@" ;;
@@ -1344,8 +1439,8 @@ main() {
     hf)        [ -x "$BIN/cvr-hf" ] || die "HyperFrames is not installed; run: $0 hyperframes-install"; exec "$BIN/cvr-hf" "$@" ;;
     pair)        cmd_reelcreator pair "$@" ;;
     library-dir) cmd_library_dir "$@" ;;
-    ""|-h|--help|help) sed -n '2,39p' "$0" | sed 's/^# \{0,1\}//' ;;
-    *) die "unknown command: $cmd (install|status|claude|reel|serve|serve-install|serve-uninstall|uninstall|reelcreator-install|reelcreator-uninstall|reelcreator|pair|library-dir|hyperframes-install|voicebox-install|whisper-install|hf)" ;;
+    ""|-h|--help|help) sed -n '2,42p' "$0" | sed 's/^# \{0,1\}//' ;;
+    *) die "unknown command: $cmd (install|connect|status|claude|reel|serve|serve-install|serve-uninstall|uninstall|reelcreator-install|reelcreator-uninstall|reelcreator|pair|library-dir|hyperframes-install|voicebox-install|whisper-install|hf)" ;;
   esac
 }
 

@@ -1,0 +1,23 @@
+<!doctype html>
+<!-- Create Viral Reels for Mac: the first-run setup. Native code gives the state (window.cvrSetup.update) and
+     gets the clicks (webkit.messageHandlers.cvr). The page has no network access of its own. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; font-src 'self'; script-src 'self'; img-src 'self' data:">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Set up this Mac · Create Viral Reels</title>
+<link rel="stylesheet" href="ui.css">
+</head>
+<body>
+<header class="appbar">
+  <div class="logo"><b aria-hidden="true"><svg viewBox="0 0 10 10"><path d="M2 1.2v7.6L8.6 5z"/></svg></b><span>Create Viral Reels</span></div>
+  <span class="spacer"></span>
+  <button type="button" class="btn sm ghost" data-act="openPanel" id="openpanel">Open the panel</button>
+</header>
+<main><div class="wrap" id="root" aria-live="polite">
+  <div class="card pad"><span class="spin"></span> <b>Checking this Mac…</b></div>
+</div></main>
+<script src="setup.js"></script>
+</body>
+</html>

@@ -33,6 +33,7 @@ export async function pair({ server, name, force = false }, deps) {
   const print = deps.print || ((s) => process.stdout.write(s + '\n'));
   const sleep = deps.sleep || ((ms) => new Promise((r) => setTimeout(r, ms)));
   const ks = openKeystore(env);
+  ks.guard();   // a second installation must not touch the keys of the main agent: fail before the server gets a request
   const serverUrl = normalizeServer(server);
   if (db.getSetting('agent_id') && !db.getSetting('revoked_at') && !force && (await ks.get(ACCOUNTS.token))) {
     throw new Error(`This Mac is already paired with ${db.getSetting('server_url')}. Run "reelcreator unpair" first.`);

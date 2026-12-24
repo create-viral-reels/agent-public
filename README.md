@@ -61,6 +61,12 @@ bash setup.sh reelcreator-uninstall   # unpair and remove the agent
 bash setup.sh uninstall               # remove the whole runtime folder
 ```
 
+One user has one login Keychain and one launchd domain, so the Keychain service `reelcreator` and the LaunchAgent
+labels belong to the main installation (the home folder of the account and the default runtime folder). A second
+installation (a test, a different `HOME` or `CVR_ROOT`) cannot read, replace or delete those keys, and cannot stop,
+replace or remove those LaunchAgents. It names its own: `RC_KEYSTORE_DIR=<folder>` (keys in files) or
+`RC_KEYCHAIN_SERVICE=<name>` for the agent, and `CVR_REELCREATOR_LABEL` / `CVR_SERVE_LABEL` for `setup.sh`.
+
 ## HyperFrames
 
 [HyperFrames](https://github.com/heygen-com/hyperframes) (HeyGen, Apache-2.0) is the second renderer. It is

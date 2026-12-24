@@ -10,3 +10,5 @@ reelcreator/test/out/
 tmp/
 
 .local-secrets/
+__pycache__/
+*.pyc
