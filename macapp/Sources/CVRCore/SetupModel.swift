@@ -3,6 +3,15 @@ import Foundation
 public enum StepID: String, CaseIterable, Codable { case signin, tools, connect, voice, ready }
 public enum StepStatus: String, Codable { case pending, running, done, failed, skipped }
 
+/// How far a step came that did not finish: it stopped, it failed, or the app closed. It goes away when the step is done.
+public struct SavedProgress: Codable, Equatable {
+    public var fraction = 0.0                  // the highest part of the step that the page showed (0…1)
+    public var bundleShare = 0.0               // the part of the step that is the bundle download, when this step got the bundle
+    public var bundleBytes: Int64 = 0          // the bytes of the bundle that were there
+    public var started: [String] = []          // the downloads that the installer started (their labels)
+    public init() {}
+}
+
 /// What the app keeps between two starts. The truth about the Mac comes from the disk (AgentDetector), not from here.
 public struct PersistedSetup: Codable, Equatable {
     public var v = 1
@@ -11,6 +20,7 @@ public struct PersistedSetup: Codable, Equatable {
     public var toolsCompleted = false          // `setup.sh install` finished with success
     public var voiceSkipped = false
     public var finishedOnce = false            // the user saw "Ready"
+    public var progress: [String: SavedProgress]? = nil   // StepID -> its progress. Optional: a file of app 1.0.0 does not have it
     public init() {}
 
     public static func load(_ url: URL) -> PersistedSetup {
@@ -73,7 +83,9 @@ public enum SetupModel {
     public static func compute(snapshot s: AgentSnapshot, signedIn: Bool?, persisted p: PersistedSetup,
                                runtime: StepRuntime?, interrupted: StepID?) -> SetupView {
         func view(_ id: StepID, _ st: StepStatus, detail: String, size: String? = nil, optional: Bool = false, enabled: Bool = false) -> StepView {
-            var status = st, pct = (st == .done || st == .skipped) ? 100 : 0, det = detail, err: String? = nil
+            var status = st, det = detail, err: String? = nil
+            // A step that stopped keeps its percent, so the percent of the setup does not go back.
+            var pct = (st == .done || st == .skipped) ? 100 : Int((min(1, p.progress?[id.rawValue]?.fraction ?? 0) * 100).rounded(.down))
             if let r = runtime, r.step == id {
                 status = .running; pct = Int((max(0, min(1, r.fraction)) * 100).rounded(.down)); det = runtimeText(r)
             } else if st == .pending, let e = p.errors[id.rawValue] { status = .failed; err = e }
@@ -105,7 +117,7 @@ public enum SetupModel {
                          detail: s.voiceInstalled ? "The free voice is on this Mac." : p.voiceSkipped ? "Not installed. You can add it later." : "A free voice that runs on this Mac, without an account. A voice model downloads at its first use (350 MB to 3.1 GB).",
                          size: "About \(InstallSizes.text(InstallSizes.voice)) to download", optional: true, enabled: !busy && toolsDone)
         let voiceSettled = voice.status == .done || voice.status == .skipped
-        let complete = tools.status == .done && connect.status == .done && voiceSettled
+        let complete = signin.status == .done && tools.status == .done && connect.status == .done && voiceSettled
         let ready = view(.ready, complete ? .done : .pending, detail: complete ? "This Mac makes your reels. You can close this window: the agent continues to run." : "")
 
         var steps = [signin, connect, tools, voice, ready]
@@ -114,6 +126,7 @@ public enum SetupModel {
             if connect.status != .done { next = signedIn == true ? .connect : .signin }
             else if tools.status != .done { next = .tools }
             else if !voiceSettled { next = .voice }
+            else if signin.status != .done { next = .signin }   // all is on this Mac, but the user is signed out
         }
         if existing { for i in steps.indices where steps[i].id == .tools || steps[i].id == .connect { steps[i].enabled = false } }
         var sum = 0.0, total = 0.0

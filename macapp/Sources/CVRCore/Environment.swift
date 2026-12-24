@@ -1,6 +1,6 @@
 import Foundation
 
-public let appVersion = "1.0.0"
+public let appVersion = "1.0.1"
 public let appBundleID = "com.articleinnovator.createviralreels.mac"
 public let defaultServer = "https://createviralreels.articleinnovator.com"
 /// The LaunchAgent label that agent/setup.sh writes. The app reads it. The app never writes it.

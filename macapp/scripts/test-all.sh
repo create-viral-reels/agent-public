@@ -31,7 +31,7 @@ export CVR_APP_BIN="$HERE/dist/test/Create Viral Reels.app/Contents/MacOS/Create
 echo "==> the bundle"
 bash scripts/check-app.sh || fail=1
 
-for t in test_design test_setup test_existing test_window; do
+for t in test_design test_setup test_restart test_existing test_window; do
   echo "==> $t"
   s=$(date +%s)
   python3 "apptests/$t.py" || fail=1

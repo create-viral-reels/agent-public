@@ -117,10 +117,11 @@ public struct AgentDetector {
     /// The text of the menu bar item. `serverBundleVersion` is the version that the server has now, when known.
     public static func menuState(_ s: AgentSnapshot, serverBundleVersion: String?, now: Date = Date()) -> MenuState {
         guard s.connected else { return .notSetUp }
+        // A reel in work comes first, also when the server has a newer agent. The update waits until the work ends.
+        let live = s.jobs.filter { ["received", "running", "uploading", "reporting"].contains($0.status) }
+        if s.launchd != .notRunning, let j = live.first(where: { $0.status == "running" }) ?? live.first { return .working(jobText(j, more: live.count - 1)) }
         if let sv = serverBundleVersion, let iv = s.installedBundleVersion, !sv.isEmpty, sv != iv { return .needsUpdate }
         guard s.launchd != .notRunning else { return .offline }
-        let live = s.jobs.filter { ["received", "running", "uploading", "reporting"].contains($0.status) }
-        if let j = live.first(where: { $0.status == "running" }) ?? live.first { return .working(jobText(j, more: live.count - 1)) }
         if let t = s.lastPollAt, now.timeIntervalSince(t) < 120 { return .connected }
         if s.pairing == .unknown && s.launchd == .running { return .connected }
         return .offline

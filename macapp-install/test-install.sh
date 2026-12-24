@@ -5,6 +5,8 @@
 #   bash test-install.sh --real "<path>/Create Viral Reels.app"
 #                                                     the same, plus an install of a COPY of the real app
 #                                                     (the real app is never started: "open" is recorded)
+#   … --from "<folder>"                               with --real: also an update from an earlier release. The folder
+#                                                     holds its four published files.
 #
 # Everything runs in one temporary folder with its own HOME, Applications folders and a local web server on
 # 127.0.0.1 (a free port of 8771-8779). The real /Applications, ~/Applications and the real Mac agent are
@@ -13,7 +15,14 @@
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REAL_APP="${CVR_REAL_APP:-}"
-[ "${1:-}" = "--real" ] && REAL_APP="${2:-}"
+FROM=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --real) REAL_APP="${2:-}"; shift 2 || shift ;;
+    --from) FROM="${2:-}"; shift 2 || shift ;;
+    *) echo "test-install: unknown option: $1" >&2; exit 2 ;;
+  esac
+done
 APP_NAME="Create Viral Reels.app"
 
 free_gb="$(df -g "${TMPDIR:-/tmp}" | awk 'NR==2 {print $4}')"
@@ -324,6 +333,19 @@ if [ -n "$REAL_APP" ] && [ -d "$REAL_APP" ]; then
     run_install "$T/home-real"
     check REAL "run twice: already installed, exit 0" eval '[ "$RC" -eq 0 ] && grep -q "already installed" "$OUT"'
     sed 's/^/  | /' "$T/out/stderr.txt"
+    if [ -n "$FROM" ]; then   # the update that a user gets: the published files of an earlier release, then this one
+      NEW_V="$(app_version "$T/real/$APP_NAME")"
+      OLD_V="$(/usr/bin/plutil -extract version raw -o - "$FROM/cvr-app.json")"
+      UD="$T/home-update/Applications/$APP_NAME"; mkdir -p "$T/home-update"; : > "$OPENLOG"
+      publish "$FROM"; run_install "$T/home-update" CVR_APP_BASE_URL="http://127.0.0.1:$PORT/install"
+      check REAL "update: the earlier release $OLD_V installs in a clean home" eval '[ "$RC" -eq 0 ] && [ "$(app_version "$UD")" = "$OLD_V" ] && [ "$OLD_V" != "$NEW_V" ]'
+      publish "$T/dist-real"; run_install "$T/home-update"
+      sed 's/^/  | /' "$OUT"
+      check REAL "update: the same command replaces $OLD_V with $NEW_V and opens the app" eval '[ "$RC" -eq 0 ] && [ "$(app_version "$UD")" = "$NEW_V" ] && [ "$(grep -c "^open $UD\$" "$OPENLOG")" = 2 ]'
+      check REAL "update: the files are those of the new release, the signature is valid, nothing stays behind" eval '[ "$(tree_hash "$UD")" = "$(tree_hash "$RD")" ] && no_quarantine "$UD" && codesign --verify --deep --strict "$UD" && no_leftovers "$T/home-update/Applications"'
+      run_install "$T/home-update"
+      check REAL "update: a second run says that $NEW_V is already installed, in one line, and opens the app" eval '[ "$RC" -eq 0 ] && [ "$(grep -c "version $NEW_V is already installed" "$OUT")" = 1 ] && grep -q "the app is open" "$OUT" && [ "$(wc -l < "$OPENLOG" | tr -d " ")" = 3 ]'
+    fi
   else
     sed 's/^/  | /' "$T/out/real-package.txt"; fail REAL "package-app.sh on a copy of the real app"
   fi

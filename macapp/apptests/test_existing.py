@@ -25,7 +25,9 @@ try:
     app.wait_js("return !!document.querySelector('.okline')", 10, 'the page')
     check('R9', 'the page says "This Mac is connected"', app.js("return document.querySelector('h1').textContent") == 'This Mac is connected'
           and app.js("return document.querySelector('.okline').textContent") == 'This Mac is connected' and 'Studio Mac' in app.step('connect', s)['detail'])
-    check('R9', 'no button starts an installer', app.js("return document.querySelectorAll('[data-act=start]').length") == 0 and s['setup']['next'] is None and s['setup']['complete'])
+    check('R9', 'no button starts an installer', app.js("return document.querySelectorAll('[data-act=start]').length") == 0 and not s['setup']['busy'])
+    HINT = "return document.querySelector('.overall').textContent"
+    check('R5', 'signed out: the percent and the text name the open step', s['setup']['next'] == 'signin' and not s['setup']['complete'] and app.js(HINT) == '95%Next step: Sign in', app.js(HINT))
     time.sleep(2)
     after = checksums(home, skip)
     check('R9', f'all {len(before)} files of the agent are identical (checksum and time)', before == after and len(before) >= 8,
@@ -79,6 +81,18 @@ try:
     check('R10', 'menu bar: Needs update, with the item "Update the agent on this Mac…"', 'Update the agent on this Mac…' in s['menuItems'], str(s['menuItems']))
     app.wait_js("return document.getElementById('mac').textContent.indexOf('\"update\"')>0", 8, 'the panel hears "update"')
     check('R17', 'the panel hears "Needs update" for this Mac (setMac: update)', app.js(MAC) == '{"state":"update","agentId":"11111111-2222-3333-4444-555555555555"}')
+    # a job runs while the update waits: the work wins in the menu, in the Dock and in the panel
+    sql(home, "INSERT INTO jobs (id,type,status,stage,pct,created_at) VALUES ('job-3','render','running','voice',44,?)", (now,))
+    s = app.wait(lambda s: s['menu'].startswith('Working'), 8, 'menu: Working, with an update that waits')
+    check('R10', 'an update waits and a reel is in work: the menu shows the reel, its step and its percent', s['menu'] == 'Working on a reel: voice 44%', s['menu'])
+    check('B3', 'an update waits and a reel is in work: the Dock shows the same percent', s['dock'] == {'percent': 44}, str(s['dock']))
+    check('R10', 'the menu does not offer the update while the reel is in work', 'Update the agent on this Mac…' not in s['menuItems'], str(s['menuItems']))
+    app.wait_js("return document.getElementById('mac').textContent.indexOf('\"ready\"')>0", 8, 'the panel hears "ready" during the work')
+    check('R17', 'the panel hears "ready" for this Mac, so "Your Macs" shows the work', app.js(MAC) == '{"state":"ready","agentId":"11111111-2222-3333-4444-555555555555"}')
+    sql(home, "UPDATE jobs SET status='done', pct=100 WHERE id='job-3'"); poll()
+    s = app.wait(lambda s: s['menu'] == 'Needs update', 8, 'menu: Needs update after the work')
+    check('R10', 'after the work the menu says Needs update again, and the Dock shows no percent', 'Update the agent on this Mac…' in s['menuItems'] and s['dock'] is None)
+    app.wait_js("return document.getElementById('mac').textContent.indexOf('\"update\"')>0", 8, 'the panel hears "update" again')
     check('R9', 'the update does not start by itself', not os.path.exists(os.path.join(home, 'stub-setup.log')))
 
     # ---- the panel sends the user to the setup ("Open the setup"): the page asks the update question

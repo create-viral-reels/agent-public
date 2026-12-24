@@ -25,6 +25,10 @@ public final class SetupEngine {
     private var ticker: DispatchSourceTimer?
     private var bundleShare = 0.0        // the part of the tools step that is the bundle download (0…1)
     private var stopping = false
+    // The page shows the highest percent of the step (StepRuntime.fraction). `real` is what this run did or found done.
+    private var real = 0.0, realBase = 0.0
+    private var before = SavedProgress()       // how far an earlier run of this step came
+    private var again = ""                     // the label of the part that loads a second time now
 
     public init(env: AppEnvironment, log: AppLog) {
         self.env = env; self.log = log
@@ -120,6 +124,7 @@ public final class SetupEngine {
     public func stop() {
         q.sync {
             stopping = true
+            keepProgress(force: true)
             ticker?.cancel(); ticker = nil
             downloader?.cancel()
             runner?.terminate()
@@ -136,7 +141,10 @@ public final class SetupEngine {
         // The live hook drives the app on the real home of the user: no download and no installer, so the agent stays as it is.
         if env.isLiveHook { updating = false; log.write("setup: the live hook does not start \(step.rawValue)"); return }
         interrupted = nil
+        before = persisted.progress?[step.rawValue] ?? SavedProgress()
+        real = 0; realBase = 0; again = ""
         runtime = StepRuntime(step: step)
+        runtime?.fraction = min(1, max(0, before.fraction))
         persisted.running = step
         persisted.errors[step.rawValue] = nil
         if step == .voice { persisted.voiceSkipped = false }
@@ -164,7 +172,27 @@ public final class SetupEngine {
         }
     }
 
+    /// The page never goes back: it shows the highest value.
+    private func advance(_ r: inout StepRuntime, to f: Double) { real = max(real, min(1, f)); r.fraction = max(r.fraction, real) }
+
+    /// Writes how far the step is, at each new percent and at each stop. The next run of the step starts there.
+    private func keepProgress(force: Bool = false) {
+        guard let r = runtime else { return }
+        var p = persisted.progress?[r.step.rawValue] ?? SavedProgress()
+        let old = p
+        p.fraction = max(p.fraction, r.fraction)
+        p.bundleShare = max(p.bundleShare, bundleShare)
+        if downloader != nil, let n = r.bytesDone { p.bundleBytes = max(p.bundleBytes, n) }
+        for l in startedNow where !p.started.contains(l) { p.started.append(l) }
+        guard force ? p != old : (Int(p.fraction * 100) != Int(old.fraction * 100) || p.started != old.started) else { return }
+        persisted.progress = (persisted.progress ?? [:]).merging([r.step.rawValue: p]) { _, n in n }
+        save()
+    }
+    private var startedNow: Set<String> = []
+
     private func end(_ step: StepID, error: String?) {
+        keepProgress(force: true)
+        startedNow = []
         ticker?.cancel(); ticker = nil
         runner = nil; downloader = nil; tracker = nil
         runtime = nil
@@ -178,6 +206,7 @@ public final class SetupEngine {
         if let error { persisted.errors[step.rawValue] = error; log.write("setup: \(step.rawValue) failed: \(error)") }
         else {
             persisted.errors[step.rawValue] = nil
+            persisted.progress?[step.rawValue] = nil
             if step == .tools { persisted.toolsCompleted = true }
             log.write("setup: \(step.rawValue) done")
         }
@@ -205,8 +234,8 @@ public final class SetupEngine {
                 }
             }
             let cur = tr.current < tr.milestones.count ? tr.milestones[tr.current] : nil
-            r.fraction = max(r.fraction, scriptBase + scriptSpan * tr.fraction(partBytes: part))
-            r.activity = tr.activity
+            advance(&r, to: scriptBase + scriptSpan * tr.fraction(partBytes: part))
+            r.activity = activityText(tr)
             if let c = cur, c.partBytes > 0, part > 0 { r.bytesDone = min(part, c.partBytes); r.bytesTotal = c.partBytes; r.sizeLeft = nil; r.totalIsExact = false }
             else {
                 // No single download now: the weights of the plan are about the MB that each part gets.
@@ -216,8 +245,9 @@ public final class SetupEngine {
             }
         }
         let el = Date().timeIntervalSince(startedAt)
-        if r.fraction > 0.03, r.fraction < 1, el > 5 { r.etaSeconds = Int(el * (1 - r.fraction) / r.fraction) } else { r.etaSeconds = nil }
-        if r != runtime { runtime = r; changed() }
+        // The time left comes from the speed of this run only, not from the percent that an earlier run reached.
+        if real - realBase > 0.03, real < 1, el > 5 { r.etaSeconds = Int(el * (1 - real) / (real - realBase)) } else { r.etaSeconds = nil }
+        if r != runtime { runtime = r; keepProgress(); changed() }
     }
 
     // ---------------------------------------------------------------- tools: manifest, bundle, unpack, install
@@ -261,7 +291,10 @@ public final class SetupEngine {
                 let fm = FileManager.default
                 let have = (try? String(contentsOf: self.env.setupDir.appendingPathComponent("SHA256"), encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines)
                 if have == m.bundleSHA256, fm.fileExists(atPath: self.env.setupScript.path) {
-                    self.bundleShare = 0; self.phaseBase = 0
+                    // The bundle that an earlier run of this step got is a finished part of the step.
+                    self.bundleShare = self.before.bundleShare; self.phaseBase = self.bundleShare
+                    self.realBase = self.bundleShare
+                    if var r = self.runtime { self.advance(&r, to: self.bundleShare); self.runtime = r }
                     self.nextPhase()
                 } else {
                     let scriptW = self.phases.reduce(0) { $0 + $1.plan.reduce(0) { $0 + $1.weight } * $1.share }
@@ -287,8 +320,11 @@ public final class SetupEngine {
                 guard var r = self.runtime, r.step == step else { return }
                 let t = total ?? m.bundleBytes ?? InstallSizes.bundle
                 r.bytesDone = got; r.bytesTotal = t; r.totalIsExact = total != nil || m.bundleBytes != nil
-                r.fraction = max(r.fraction, self.bundleShare * min(1, Double(got) / Double(max(1, t))))
+                // Fewer bytes than before: the server has a new bundle, or the part file was damaged.
+                if got < self.before.bundleBytes { r.activity = "Downloading the agent and the reel engine again" }
+                self.advance(&r, to: self.bundleShare * min(1, Double(got) / Double(max(1, t))))
                 self.runtime = r
+                self.keepProgress()
             }
         }, completion: { res in
             self.q.async {
@@ -360,6 +396,8 @@ public final class SetupEngine {
         do { try r.start() } catch { end(step, error: "The installer did not start: \(error.localizedDescription)") }
     }
 
+    private func activityText(_ tr: InstallTracker) -> String { !again.isEmpty && tr.activity == again ? Milestone.againText(again) : tr.activity }
+
     private func handleLine(_ raw: String) {
         guard runtime != nil else { return }
         let line = InstallParser.parse(raw)
@@ -372,12 +410,17 @@ public final class SetupEngine {
         default: break
         }
         tracker?.feed(line)
+        if let l = tracker?.downloadStarted(line) {
+            startedNow.insert(l)
+            if before.started.contains(l) { again = l; log.write("setup: \(Milestone.againText(l))") }
+        }
         if case .fail(let m) = line { log.write("setup: ✗ \(Self.scrub(m))") }
         if case .step(let m) = line { log.write("setup: \(Self.scrub(m))") }
         if let tr = tracker, var r = runtime {
-            r.fraction = max(r.fraction, scriptBase + scriptSpan * tr.fraction())
-            r.activity = tr.activity
+            advance(&r, to: scriptBase + scriptSpan * tr.fraction())
+            r.activity = activityText(tr)
             runtime = r
+            keepProgress()
         }
         changed()
     }
@@ -394,10 +437,19 @@ public final class SetupEngine {
             }
             nextPhase()
         } else {
-            var msg = tr?.lastFail ?? tr?.lastWarn ?? "The installer stopped (code \(code))."
-            msg = Self.scrub(msg)
-            end(step, error: msg)
+            end(step, error: Self.scrub(Self.failText(fail: tr?.lastFail, warn: tr?.lastWarn, activity: tr?.activity ?? "", code: code)))
         }
+    }
+
+    /// The message of a step that failed. A download that stopped names its part and says what to do. (The log keeps the
+    /// line of the installer.) Without a line of the installer, a network loss is the usual cause: npm gives no text then.
+    static func failText(fail: String?, warn: String?, activity: String, code: Int32) -> String {
+        let part = activity.isEmpty ? "" : " of “\(activity)”"
+        if let f = fail {
+            let isDownload = f.range(of: "^(download failed|npm ci |hyperframes browser ensure failed|Chromium headless shell .* did not install)", options: .regularExpression) != nil
+            return isDownload ? "The download\(part) stopped. Check your internet connection, then try again." : f
+        }
+        return warn ?? "The installation\(part) stopped (code \(code)). Check your internet connection, then try again."
     }
 
     /// Error text for the screen and the log: the home folder becomes "~", and the text stays short.

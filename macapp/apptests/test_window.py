@@ -15,8 +15,8 @@ try:
     s = app.wait(lambda s: s['page'] == 'panel' and s['title'] == 'Create Viral Reels', 15, 'the panel in the window')
     app.wait_js("return document.getElementById('ver').textContent==='build-1'", 10, 'the panel page')
     check('R4', 'the window shows the page of the server, with its title', s['url'].startswith(stub.url) and stub.paths('/app.js'))
-    check('R13', 'the panel can see that it runs in the app (flag and user agent)', app.js("return document.getElementById('flag').textContent") == '{"app":"mac","version":"1.0.0"}'
-          and s['userAgent'].endswith('CreateViralReelsMac/1.0.0'), s['userAgent'])
+    check('R13', 'the panel can see that it runs in the app (flag and user agent)', app.js("return document.getElementById('flag').textContent") == '{"app":"mac","version":"%s"}' % APP_VERSION
+          and s['userAgent'].endswith('CreateViralReelsMac/' + APP_VERSION), s['userAgent'])
 
     # ---- R14: the sign-in stays
     check('R14', 'a new window is signed out', app.js("return document.getElementById('who').textContent") == 'signed out')

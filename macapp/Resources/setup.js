@@ -46,6 +46,14 @@
       '<div class="cb">' + body + actions(s, st) + '</div></section>';
   }
 
+  // The line beside the percent: it names the step that is open now, so the text and the percent say the same.
+  function progressText(st) {
+    if (st.complete) return 'All steps are done';
+    if (st.busy) return 'You can use the Mac while this runs. If you quit the app, the step continues at the next start.';
+    var open = st.steps.filter(function (s) { return s.id === st.next; })[0];
+    return open ? 'Next step: ' + open.title : 'Step by step';
+  }
+
   function draw(st) {
     var head = st.existingAgent
       ? ['This Mac is connected', 'The agent was already on this Mac. The app did not change it.']
@@ -59,7 +67,7 @@
       '<button type="button" class="btn ghost" data-act="updateLater">Later</button></div></section>';
     if (st.existingAgent || st.complete) h += '<div class="okline" role="status">' + IC.check + '<span>' + esc(st.existingAgent ? 'This Mac is connected' : 'Setup is complete') + '</span></div>';
     h += '<div class="card pad overall"><div class="top"><b>' + st.overallPercent + '%</b><span class="hint">' +
-      (st.complete ? 'All steps are done' : st.busy ? 'You can use the Mac while this runs. If you quit the app, the step continues at the next start.' : 'Step by step') +
+      esc(progressText(st)) +
       '</span></div><div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="' + st.overallPercent + '"><i data-w="' + st.overallPercent + '"></i></div></div>';
     h += '<div class="steps">' + st.steps.map(function (s, i) { return stepCard(s, i, st); }).join('') + '</div>';
     h += '<p class="hint mt16">Create Viral Reels for Mac ' + esc(st.appVersion) + ' · ' + esc(st.server) + (st.email ? ' · ' + esc(st.email) : '') + '</p>';

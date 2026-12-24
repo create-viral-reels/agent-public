@@ -49,6 +49,8 @@ say "assemble $APP"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/ui"
 if [ "${#bins[@]}" -gt 1 ]; then lipo -create "${bins[@]}" -output "$APP/Contents/MacOS/$EXE"; else cp "${bins[0]}" "$APP/Contents/MacOS/$EXE"; fi
+# The symbol table for the debugger holds the paths of the build folder. A release does not need it.
+if [ "$VARIANT" = release ]; then strip -S "$APP/Contents/MacOS/$EXE"; fi
 chmod 755 "$APP/Contents/MacOS/$EXE"
 rsync -a --exclude '.DS_Store' --exclude 'AppIcon.icns' Resources/ "$APP/Contents/Resources/ui/"
 cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"

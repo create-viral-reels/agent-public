@@ -23,5 +23,6 @@ ck "--self-check writes nothing" bash -c "[ -z \"\$(ls -A '$tmp')\" ]"
 ck "a release build ignores CVR_APP_HOME, CVR_APP_SERVER and CVR_APP_RESOURCES" bash -c "CVR_APP_HOME='$tmp' CVR_APP_SERVER=http://127.0.0.1:9 CVR_APP_RESOURCES='$tmp' '$EXE' --self-check | /usr/bin/python3 -c 'import json,sys; d=json.load(sys.stdin); sys.exit(0 if d[\"testHome\"] is False and d[\"liveHook\"] is False and d[\"server\"]==\"https://createviralreels.articleinnovator.com\" and d[\"resources\"] else 1)' && [ -z \"\$(ls -A '$tmp')\" ]"
 ck "the live hook is the one test switch of a release build (CVR_APP_LIVE_TEST=1: the real home, the default server)" bash -c "CVR_APP_LIVE_TEST=1 CVR_APP_SERVER=http://127.0.0.1:9 '$EXE' --self-check | /usr/bin/python3 -c 'import json,sys; d=json.load(sys.stdin); sys.exit(0 if d[\"testHome\"] and d[\"liveHook\"] and d[\"server\"]==\"https://createviralreels.articleinnovator.com\" else 1)'"
 ck "no token and no private key in the bundle" bash -c "! grep -rIlE 'rc_at_[A-Za-z0-9_-]{20,}|BEGIN [A-Z ]*PRIVATE KEY' '$APP'"
+ck "no path of the build folder in the executable" bash -c "! grep -aqE '/[.]build/|/Users/|/private/tmp/' '$EXE'"
 rm -rf "$(dirname "$tmp")"
 exit $bad

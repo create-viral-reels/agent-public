@@ -10,6 +10,7 @@ MACAPP = os.path.dirname(HERE)
 # The tests drive the test build (CVR_APP_VARIANT=test bash scripts/build-app.sh): a release build has no test home.
 APP_BIN = os.environ.get('CVR_APP_BIN') or os.path.join(MACAPP, 'dist', 'test', 'Create Viral Reels.app', 'Contents', 'MacOS', 'CreateViralReels')
 EMAIL = 'tester@example.com'
+APP_VERSION = open(os.path.join(MACAPP, 'Sources', 'CVRCore', 'Environment.swift')).read().split('let appVersion = "')[1].split('"')[0]
 RESULTS = []          # (rule, name, ok, note)
 
 
@@ -131,6 +132,8 @@ REEL = b'\x00\x00\x00\x18ftypmp42' + bytes(range(256)) * 40
 class Stub:
     """The stand-in for the Create Viral Reels server: sign-in, the panel pages, the install files and a small API."""
 
+    bundle_claim = 0      # the size that the manifest gives (a test of the real proportions)
+
     def __init__(self, home, port=0):
         self.home = home
         self.version = 'build-1'
@@ -199,7 +202,7 @@ class Stub:
                 if path == '/frame.html': return self.send(200, FRAME_HTML, 'text/html; charset=utf-8')
                 if path == '/reel.mp4': return self.send(200, REEL, 'video/mp4', {'Content-Disposition': 'attachment; filename="reel.mp4"'})
                 if path == '/install/manifest.json' and stub.serve_manifest:
-                    return self.send(200, json.dumps({'v': 1, 'bundle': {'sha256': stub.sha, 'bytes': len(stub.bundle), 'version': stub.bundle_version}, 'app': {'version': '1.0.0'}}))
+                    return self.send(200, json.dumps({'v': 1, 'bundle': {'sha256': stub.sha, 'bytes': stub.bundle_claim or len(stub.bundle), 'version': stub.bundle_version}, 'app': {'version': '1.0.0'}}))
                 if path == '/install.sh': return self.send(200, 'main() {\n  local server="%s" sha="%s"\n}\nmain "$@"\n' % (stub.url, stub.sha), 'text/plain')
                 if path == '/install/cvr-agent.tar.gz': return self.bundle()
                 self.send(404, '{"detail":"not found"}')

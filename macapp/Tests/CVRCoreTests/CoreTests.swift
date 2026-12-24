@@ -283,6 +283,8 @@ func installedHome(paired: Bool = true, lastPollAgo: TimeInterval = 5) -> AppEnv
         #expect(AgentDetector.menuState(s, serverBundleVersion: nil) == .working("Working on a job"))
         s.installedBundleVersion = "agent a, engine b"
         #expect(AgentDetector.menuState(s, serverBundleVersion: "agent a, engine b") != .needsUpdate)
+        #expect(AgentDetector.menuState(s, serverBundleVersion: "agent c, engine d") == .working("Working on a job"))   // the work first
+        s.jobs = []
         #expect(AgentDetector.menuState(s, serverBundleVersion: "agent c, engine d") == .needsUpdate)
         #expect(AgentDetector.menuState(s, serverBundleVersion: nil) != .needsUpdate)
     }
@@ -341,10 +343,40 @@ func installedHome(paired: Bool = true, lastPollAgo: TimeInterval = 5) -> AppEnv
     @Test func anExistingAgentIsShownAsConnectedAndCannotBeStartedAgain() {
         var s = AgentSnapshot()
         s.toolsInstalled = true; s.agentInstalled = true; s.launchAgentInstalled = true; s.pairing = .paired; s.agentName = "Studio Mac"; s.voiceInstalled = true
-        let v = SetupModel.compute(snapshot: s, signedIn: nil, persisted: PersistedSetup(), runtime: nil, interrupted: nil)
-        #expect(v.existingAgent && v.complete && v.next == nil)
+        let v = SetupModel.compute(snapshot: s, signedIn: true, persisted: PersistedSetup(), runtime: nil, interrupted: nil)
+        #expect(v.existingAgent && v.complete && v.next == nil && v.overallPercent == 100)
         #expect(step(v, .connect).detail == "This Mac is connected as “Studio Mac”.")
         #expect(v.steps.allSatisfy { !$0.enabled || $0.id == .signin })
+    }
+
+    @Test func aStoppedStepKeepsItsPercent() throws {
+        var s = AgentSnapshot(); s.agentInstalled = true; s.pairing = .paired
+        var p = PersistedSetup(); var g = SavedProgress(); g.fraction = 0.335; g.started = ["ffmpeg"]; p.progress = ["tools": g]; p.errors["tools"] = "x"
+        let v = SetupModel.compute(snapshot: s, signedIn: true, persisted: p, runtime: nil, interrupted: nil)
+        #expect(step(v, .tools).status == .failed && step(v, .tools).percent == 33 && v.overallPercent == 43)
+        let f = tempHome().appendingPathComponent("setup.json"); p.save(f)
+        #expect(PersistedSetup.load(f) == p)
+        // the file of app 1.0.0 has no "progress": the other values stay
+        try #"{"v":1,"running":"tools","errors":{},"toolsCompleted":false,"voiceSkipped":true,"finishedOnce":false}"#.write(to: f, atomically: true, encoding: .utf8)
+        let old = PersistedSetup.load(f)
+        #expect(old.running == .tools && old.voiceSkipped && old.progress == nil)
+        #expect(Milestone.againText("ffmpeg") == "Downloading ffmpeg again" && Milestone.againText("Headless Chromium") == "Downloading headless Chromium again")
+    }
+
+    @Test func aStoppedDownloadNamesItsPartAndSaysWhatToDo() {
+        #expect(SetupEngine.failText(fail: "download failed: https://x/ffmpeg.zip", warn: nil, activity: "ffmpeg", code: 1) == "The download of “ffmpeg” stopped. Check your internet connection, then try again.")
+        #expect(SetupEngine.failText(fail: nil, warn: nil, activity: "Claude Code", code: 126) == "The installation of “Claude Code” stopped (code 126). Check your internet connection, then try again.")
+        #expect(SetupEngine.failText(fail: "the pairing code expired", warn: "x", activity: "Agent", code: 1) == "the pairing code expired")
+    }
+
+    @Test func aSignedOutUserHasOneOpenStepAndTheSetupIsNotComplete() {
+        var s = AgentSnapshot()
+        s.toolsInstalled = true; s.agentInstalled = true; s.launchAgentInstalled = true; s.pairing = .paired; s.voiceInstalled = true
+        for auth in [false, nil] as [Bool?] {
+            let v = SetupModel.compute(snapshot: s, signedIn: auth, persisted: PersistedSetup(), runtime: nil, interrupted: nil)
+            #expect(!v.complete && v.next == .signin && v.overallPercent == 95 && step(v, .ready).status == .pending)
+            #expect(v.steps.allSatisfy { !$0.enabled || $0.id == .signin })
+        }
     }
 
     @Test func aRunningStepShowsPercentSizeAndTime() {

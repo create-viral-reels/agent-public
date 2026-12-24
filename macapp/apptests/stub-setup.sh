@@ -63,6 +63,7 @@ case "$cmd" in
     info "downloading ffprobe 9.1 (arm64)"; sleep "$SPEED"
     ok "ffmpeg 9.1 + ffprobe (sha256 + Developer ID KU3N25YGLU verified)"
     info "npm install -g --prefix <ROOT>/claude @anthropic-ai/claude-code@2.1.349"; sleep "$SPEED"
+    once stub-fail-npm && exit 126          # a network loss in npm: the real installer stops with no text
     ok "claude 2.1.349 in $ROOT/claude"; ok "claude config dir $ROOT/claude-home"
     mkf "$ROOT/bin/cvr-claude"; ok "wrappers $ROOT/bin/{cvr-claude,cvr-reel,cvr-env}"
     step "Reel engine + Claude skill"

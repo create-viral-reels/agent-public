@@ -42,8 +42,15 @@ public struct Milestone {
     public let start: [String]             // patterns for a heading or a "·" line
     public let done: [String]              // patterns for a "✓" line (or a "!" line, or a heading)
     public let partBytes: Int64            // size of its download when the script keeps a .part file, else 0
-    public init(_ label: String, _ weight: Double, start: [String] = [], done: [String] = [], partBytes: Int64 = 0) {
+    public let fromZero: Bool              // a download that stopped starts again from zero (curl and the browser downloads; npm keeps a cache)
+    public init(_ label: String, _ weight: Double, start: [String] = [], done: [String] = [], partBytes: Int64 = 0, fromZero: Bool = false) {
         self.label = label; self.weight = weight; self.start = start; self.done = done; self.partBytes = partBytes
+        self.fromZero = fromZero || partBytes > 0
+    }
+    /// The text for a part that the installer loads a second time.
+    public static func againText(_ label: String) -> String {
+        let l = label == "Node runtime" ? label : label.prefix(1).lowercased() + label.dropFirst()
+        return "Downloading \(l) again"
     }
 }
 
@@ -79,6 +86,12 @@ public struct InstallTracker {
             if isDone, InstallTracker.matches(m.done, text) { current = i + 1; break }
         }
         activity = current < milestones.count ? milestones[current].label : "Finishing"
+    }
+
+    /// The download that this line starts, when it is one that starts from zero.
+    public func downloadStarted(_ line: InstallLine) -> String? {
+        guard case .info(let s) = line, current < milestones.count, milestones[current].fromZero, InstallTracker.matches(milestones[current].start, s) else { return nil }
+        return milestones[current].label
     }
 
     public mutating func finish() { current = milestones.count; activity = "Finishing" }
@@ -134,9 +147,9 @@ public enum InstallPlans {
         Milestone("Reel engine", 10, start: ["^Reel engine"], done: ["^engine v"]),
         Milestone("Engine libraries", 20, start: ["\\(engine\\)$"], done: ["^engine node_modules"]),
         Milestone("Template libraries", 20, start: ["\\(studio\\)$"], done: ["^studio node_modules"]),
-        Milestone("Headless Chromium", 95, start: ["^playwright-core install"], done: ["^Chromium headless shell"]),
+        Milestone("Headless Chromium", 95, start: ["^playwright-core install"], done: ["^Chromium headless shell"], fromZero: true),
         Milestone("Motion renderer", 120, start: ["\\(second renderer\\)$", "lockfile-pinned\\)$"], done: ["node_modules up to date$", "installed from package-lock\\.json$"]),
-        Milestone("Motion renderer browser", 95, start: ["browser ensure"], done: ["^chrome-headless-shell"]),
+        Milestone("Motion renderer browser", 95, start: ["browser ensure"], done: ["^chrome-headless-shell"], fromZero: true),
         Milestone("Speech-to-text", 4, start: ["^whisper-cli \\(", "^downloading whisper-cli"], done: ["^whisper-cli"], partBytes: InstallSizes.whisper),
         Milestone("Finishing", 2, start: ["^Next steps"], done: ["^Done\\."]),
     ] }
