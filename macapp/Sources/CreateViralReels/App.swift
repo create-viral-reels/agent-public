@@ -17,8 +17,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
     let engine: SetupEngine
     var browser: Browser!
     var statusItem: NSStatusItem!
-    var menuState: MenuState = .notSetUp
+    var status = MacStatus(main: .notSetUp)
     var stateLine: NSMenuItem!
+    var secondLine: NSMenuItem!
     var updateItem: NSMenuItem!
     var loginItem: NSMenuItem!
     var timers: [Timer] = []
@@ -112,6 +113,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         let m = NSMenu(); m.delegate = self; m.autoenablesItems = false
         stateLine = NSMenuItem(title: "…", action: nil, keyEquivalent: ""); stateLine.isEnabled = false
         m.addItem(stateLine)
+        secondLine = NSMenuItem(title: "", action: nil, keyEquivalent: ""); secondLine.isEnabled = false; secondLine.isHidden = true
+        m.addItem(secondLine)
         if env.isLiveHook {
             // the user sees that a test drives this copy of the app
             let t = NSMenuItem(title: "Test mode: a test drives this app", action: nil, keyEquivalent: ""); t.isEnabled = false
@@ -136,15 +139,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
 
     func refreshStatus() {
         let snap = engine.detector.snapshot()
-        var st = AgentDetector.menuState(snap, serverBundleVersion: engine.currentManifest?.bundleVersion)
-        if engine.isBusy, st == .notSetUp { st = .working("Setup in progress") }
-        menuState = st
-        browser?.macInfo = (st == .needsUpdate ? "update" : snap.connected ? "ready" : "setup", snap.agentId)
+        let st = engine.macStatus()
+        let changed = st != status
+        status = st
+        browser?.macInfo = (st.panelState, snap.agentId, st.updateWaits)
         browser?.tellPanel()
+        if changed { browser?.setupChanged() }      // the setup page shows the same state
         watchJobs(snap)
         stateLine?.title = st.title
-        statusItem?.button?.toolTip = "Create Viral Reels: \(st.title)"
-        updateItem?.isHidden = st != .needsUpdate
+        statusItem?.button?.toolTip = "Create Viral Reels: \(st.title)" + (st.secondLine.map { ". \($0)" } ?? "")
+        secondLine?.title = st.secondLine ?? ""
+        secondLine?.isHidden = st.secondLine == nil
+        updateItem?.isHidden = !st.offersUpdate
         loginItem?.state = loginEnabled ? .on : .off
         writeTestState()
     }
@@ -156,8 +162,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
 
     func watchJobs(_ snap: AgentSnapshot) {
         // The Dock icon shows the percent of the reel that renders now.
-        let live = AgentDetector.liveJob(snap)
-        let pct: Int? = (live?.isReel ?? false) ? max(0, min(100, live?.pct ?? 0)) : nil
+        let pct = status.dockPercent
         if pct != dockPercent {
             dockPercent = pct
             if !env.isTestHome {
@@ -296,9 +301,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         let st: [String: Any] = [
             "pid": ProcessInfo.processInfo.processIdentifier, "version": appVersion, "page": browser.page.rawValue,
             "url": browser.webView.url?.absoluteString ?? "", "title": browser.window.title,
-            "menu": menuState.title, "menuItems": statusItem?.menu?.items.filter { !$0.isSeparatorItem && !$0.isHidden }.map { $0.title } ?? [],
+            "menu": status.title, "menuItems": statusItem?.menu?.items.filter { !$0.isSeparatorItem && !$0.isHidden }.map { $0.title } ?? [],
             "startAtLogin": loginEnabled, "downloads": browser.savedDownloads, "filePanels": browser.filePanels,
             "externalOpens": browser.externalOpens, "refused": browser.refused, "userAgent": browser.webView.value(forKey: "userAgent") as? String ?? "",
+            "mac": ["state": browser.macInfo.state, "agentId": browser.macInfo.agentId, "update": browser.macInfo.update] as [String: Any],
             "setup": engine.viewJSON(), "at": Date().timeIntervalSince1970,
             "notificationRoutes": notificationRoutes,
             "frame": [browser.window.frame.origin.x, browser.window.frame.origin.y, browser.window.frame.size.width, browser.window.frame.size.height],

@@ -179,18 +179,19 @@ final class Browser: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessa
 
     // ---------------------------------------------------------------- "This Mac" in the panel
 
-    /// What the panel must know about this Mac: `ready`, `setup` or `update`, and the id of its agent.
-    var macInfo: (state: String, agentId: String) = ("setup", "")
+    /// What the panel must know about this Mac: `ready`, `setup` or `update`, the id of its agent, and if an update waits
+    /// (also under Offline and Working: the panel then shows it as a second line).
+    var macInfo: (state: String, agentId: String, update: Bool) = ("setup", "", false)
     private var toldPanel = ""
 
     /// Calls window.cvrApp.setMac of the panel, after each load of the panel and when the state changes.
     func tellPanel(force: Bool = false) {
         guard page == .panel, let u = webView.url, isServer(u) else { toldPanel = ""; return }
         let id = macInfo.agentId.range(of: "^[0-9a-fA-F-]{1,64}$", options: .regularExpression) != nil ? macInfo.agentId : ""
-        let key = macInfo.state + "|" + id
+        let key = macInfo.state + "|" + id + "|\(macInfo.update)"
         if !force && key == toldPanel { return }
         toldPanel = key
-        webView.evaluateJavaScript("window.cvrApp&&typeof window.cvrApp.setMac==='function'&&window.cvrApp.setMac({state:'\(macInfo.state)',agentId:'\(id)'})")
+        webView.evaluateJavaScript("window.cvrApp&&typeof window.cvrApp.setMac==='function'&&window.cvrApp.setMac({state:'\(macInfo.state)',agentId:'\(id)',update:\(macInfo.update)})")
     }
 
     /// The network came back, or the Mac woke up.

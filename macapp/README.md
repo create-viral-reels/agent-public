@@ -58,13 +58,13 @@ CVR_NOTARY_PROFILE="profile-of-notarytool" CVR_MAKE_DMG=1 bash macapp/scripts/bu
    its window. The user clicks "Approve". The token goes where the agent puts it (login Keychain). The app does not read it.
 4. **A Mac that has an agent**: the app only reads (see `AgentDetector.swift`). It shows "This Mac is connected" and
    starts no installer.
-5. **Menu bar item**: Connected, Working on a reel (step and percent), Offline, Needs update. Open, Setup,
+5. **Menu bar item**: one state, in a fixed order: Offline, Working on a reel (step and percent), Needs update, Connected. An update that waits under Offline or Working is a second line. Open, Setup,
    Start at login, Quit. A quit of the app does not stop the agent.
 6. **Sync**: the app keeps no copy of data. A new panel build loads by itself when the page is idle.
 7. **Desktop**: Cmd-N "Make a Reel", Cmd-, settings, Cmd-R, Cmd-[ and Cmd-], Dock progress while a reel renders,
    a notification "Your reel is ready" that opens the page of that reel, a video dropped on the window starts
    "Add a video" (a file that is not a video gets one message), the window keeps its size and position.
-8. **This Mac in the panel**: the app calls `window.cvrApp.setMac({state, agentId})`, so the panel marks the card of this Mac.
+8. **This Mac in the panel**: the app calls `window.cvrApp.setMac({state, agentId, update})`, so the panel marks the card of this Mac.
 
 Not in version 1: "Pause rendering" in the menu (the agent has no pause of its own, the panel has one in Your Macs),
 3D styles in the setup (the engine keeps them off), an update of the app from inside the app (the install command
@@ -84,6 +84,7 @@ python3 macapp/apptests/test_setup.py    # one test file alone (the app must be 
 | `apptests/test_design.py` | R4 | tokens and component rules equal to `app.css`, computed styles of the pages drawn by the app (light and dark) |
 | `apptests/test_setup.py` | R3 R5 R6 R7 R8 R11 | the whole setup with clicks only: no internet, a download that stops, pairing, quit and continue, voice, the agent after the quit |
 | `apptests/test_existing.py` | R9 R10 R17, notification, Dock | a home with a paired agent: nothing changes (checksums), all menu states, Dock, notification |
+| `apptests/test_states.py` | R7 R10 R17 | all 32 combinations of paired, running, contact, reel and update; the version of the bundle (web-only, engine, agent, old form, a stopped update); the free voice continues after a cut |
 | `apptests/test_window.py` | R14 R15 R16 R17, drop, shortcuts, window frame, offline | sign-in stays, file window, downloads, a change in a browser shows in the app, new panel build, offline and recovery, menus |
 
 `test_design.py` reads the panel's `app.css` from `../saas/app.css` next to the agent repository, or from `CVR_PANEL_CSS`.

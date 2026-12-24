@@ -88,10 +88,16 @@ public struct InstallTracker {
         activity = current < milestones.count ? milestones[current].label : "Finishing"
     }
 
-    /// The download that this line starts, when it is one that starts from zero.
+    /// The download that this line starts, when it is one that starts from zero. "continues at 252 MB" does not.
     public func downloadStarted(_ line: InstallLine) -> String? {
-        guard case .info(let s) = line, current < milestones.count, milestones[current].fromZero, InstallTracker.matches(milestones[current].start, s) else { return nil }
+        guard case .info(let s) = line, !s.contains("(continues at "), current < milestones.count, milestones[current].fromZero, InstallTracker.matches(milestones[current].start, s) else { return nil }
         return milestones[current].label
+    }
+
+    /// The installer says itself that a download starts again: the source cannot continue it, or its part was damaged.
+    public static func saysAgain(_ line: InstallLine) -> Bool {
+        if case .info(let s) = line { return s.contains(" again from the start") }
+        return false
     }
 
     public mutating func finish() { current = milestones.count; activity = "Finishing" }

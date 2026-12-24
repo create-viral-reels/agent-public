@@ -51,7 +51,31 @@ public final class SetupEngine {
 
     /// The state that the setup page shows, as JSON-ready values.
     public func viewJSON() -> [String: Any] {
-        q.sync { SetupEngine.json(computeView(), env: env, signedIn: signedIn, email: userEmail, busy: runtime != nil, pairing: pairing, update: updateOffered()) }
+        q.sync {
+            var o = SetupEngine.json(computeView(), env: env, signedIn: signedIn, email: userEmail, busy: runtime != nil, pairing: pairing, update: updateOffered())
+            // An update that stopped: the tools of the Mac still work, so the step is "Done". The update message says why.
+            o["updateError"] = persisted.errors[StepID.tools.rawValue] as Any? ?? NSNull()
+            let m = macStatusNow()
+            o["mac"] = ["state": m.key, "title": m.title, "second": m.secondLine ?? ""]
+            return o
+        }
+    }
+
+    /// The state of this Mac: the menu bar item, the Dock, the setup page and the panel all use this value.
+    public func macStatus() -> MacStatus { q.sync { macStatusNow() } }
+    private func macStatusNow() -> MacStatus {
+        AgentDetector.status(detector.snapshot(), serverBundleVersion: manifest?.bundleVersion, setupRuns: runtime != nil)
+    }
+
+    /// One read of the version that the server has now (for --self-check, which has no window and no engine).
+    public static func serverBundleVersion(_ env: AppEnvironment, timeout: TimeInterval = 6) -> String? {
+        let c = URLSessionConfiguration.ephemeral; c.timeoutIntervalForRequest = timeout
+        let done = DispatchSemaphore(value: 0); var v: String?
+        URLSession(configuration: c).dataTask(with: env.serverURL("/install/manifest.json")) { d, resp, _ in
+            if let d, (resp as? HTTPURLResponse)?.statusCode == 200 { v = Manifest.parse(json: d)?.bundleVersion }
+            done.signal()
+        }.resume()
+        return done.wait(timeout: .now() + timeout + 1) == .success ? v : nil
     }
 
     // The update question of the setup page: the server has a newer agent than this Mac ("Needs update").
@@ -59,7 +83,7 @@ public final class SetupEngine {
     private var updateDismissed = false
     private func updateOffered() -> Bool {
         runtime == nil && !updateDismissed && !env.isLiveHook
-            && AgentDetector.menuState(detector.snapshot(), serverBundleVersion: manifest?.bundleVersion) == .needsUpdate
+            && AgentDetector.status(detector.snapshot(), serverBundleVersion: manifest?.bundleVersion).offersUpdate
     }
     public func offerUpdate() { q.async { if self.updateDismissed { self.updateDismissed = false; self.changed() } } }
     public func dismissUpdate() { q.async { self.updateDismissed = true; self.changed() } }
@@ -166,8 +190,8 @@ public final class SetupEngine {
             getManifest(step)
         case .voice:
             phases = [Phase(args: ["voicebox-install"], plan: InstallPlans.voice, share: 1)]
-            bundleShare = 0
-            nextPhase()
+            // A Mac without the installer folder (it was deleted, or an old install): the app gets it first.
+            if FileManager.default.fileExists(atPath: env.setupScript.path) { nextPhase() } else { getManifest(step) }
         default: break
         }
     }
@@ -207,7 +231,7 @@ public final class SetupEngine {
         else {
             persisted.errors[step.rawValue] = nil
             persisted.progress?[step.rawValue] = nil
-            if step == .tools { persisted.toolsCompleted = true }
+            if step == .tools { persisted.toolsCompleted = true; BundleVersion.commit(env.setupDir) }
             log.write("setup: \(step.rawValue) done")
         }
         save()
@@ -229,7 +253,8 @@ public final class SetupEngine {
             var part: Int64 = 0
             let tmp = env.agentRoot.appendingPathComponent("tmp")
             if let items = try? FileManager.default.contentsOfDirectory(at: tmp, includingPropertiesForKeys: [.fileSizeKey]) {
-                for f in items where f.pathExtension == "part" {
+                // The free voice keeps its part file after a cut. Only its own step counts it.
+                for f in items where f.pathExtension == "part" && f.lastPathComponent.hasPrefix("voicebox") == (r.step == .voice) {
                     if let n = (try? f.resourceValues(forKeys: [.fileSizeKey]))?.fileSize { part = max(part, Int64(n)) }
                 }
             }
@@ -360,6 +385,11 @@ public final class SetupEngine {
             return "The installer from the server is not complete. Try again."
         }
         try? sha.write(to: new.appendingPathComponent("SHA256"), atomically: true, encoding: .utf8)
+        // VERSION says what is installed. The version of the new bundle waits in VERSION.next until the tools step ends,
+        // so an update that stops in the middle still shows "Needs update".
+        let ver = new.appendingPathComponent("VERSION"), next = new.appendingPathComponent("VERSION.next")
+        try? fm.moveItem(at: ver, to: next)
+        try? fm.copyItem(at: dest.appendingPathComponent("VERSION"), to: ver)
         try? fm.removeItem(at: dest)
         do { try fm.moveItem(at: new, to: dest) } catch { return "The installer could not be put in place." }
         try? fm.removeItem(at: file)
@@ -412,7 +442,7 @@ public final class SetupEngine {
         tracker?.feed(line)
         if let l = tracker?.downloadStarted(line) {
             startedNow.insert(l)
-            if before.started.contains(l) { again = l; log.write("setup: \(Milestone.againText(l))") }
+            if before.started.contains(l) || InstallTracker.saysAgain(line) { again = l; log.write("setup: \(Milestone.againText(l))") }
         }
         if case .fail(let m) = line { log.write("setup: ✗ \(Self.scrub(m))") }
         if case .step(let m) = line { log.write("setup: \(Self.scrub(m))") }

@@ -1164,14 +1164,47 @@ voicebox_state() {
   why="$(printf '%s' "$why" | tr -d '"\\' | tr '\n\t' '  ' | cut -c1-280)"
   printf '{"state":"%s","reason":"%s","version":"%s","at":"%s"}\n' "$st" "$why" "$VOICEBOX_VERSION" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$STATE/voicebox.json"
 }
-voicebox_fail() { voicebox_state failed "$1"; warn "Voicebox: $1 (reels still work with ElevenLabs or the system voice; run install again to retry)"; rm -rf "$VOICEBOX_DIR.new" "$TMP/voicebox.tar.gz.part"; return 0; }
+# voicebox_fail <reason> [keep]: "keep" leaves the part file, so the next try continues the download from it.
+voicebox_fail() {
+  voicebox_state failed "$1"; warn "Voicebox: $1 (reels still work with ElevenLabs or the system voice; run install again to retry)"
+  rm -rf "$VOICEBOX_DIR.new"; [ "${2:-}" = keep ] || rm -f "$TMP"/voicebox*.part
+  return 0
+}
+file_bytes() { stat -f %z "$1" 2>/dev/null || echo 0; }
+file_mb() { echo $(( $(file_bytes "$1") / 1000000 )); }
+
+# voicebox_download <url> <part> <label>: continues from the part file (a range request). Three tries: a cut connection
+# continues where it stopped. A source that cannot continue: the text says that the download starts again.
+# It returns 0 when curl got the whole file. The caller checks the sha256 of the file.
+voicebox_download() {
+  local url="$1" part="$2" label="$3" try=1 rc code proto='=https'
+  case "$url" in http://127.0.0.1:*) proto='=http' ;; esac      # only the test server (CVR_VOICEBOX_TEST_URL)
+  if [ -s "$part" ]; then info "downloading $label (continues at $(file_mb "$part") MB)"; else info "downloading $label (about 600 MB)"; fi
+  while :; do
+    rc=0
+    code="$(curl -fL -C - --proto "$proto" --tlsv1.2 -sS --connect-timeout 30 --speed-limit 1024 --speed-time 60 \
+      -w '%{http_code}' -o "$part" "$url")" || rc=$?
+    [ "$rc" -ne 0 ] || return 0
+    if [ -s "$part" ] && { [ "$rc" -eq 33 ] || [ "$rc" -eq 36 ] || [ "$code" = 416 ]; }; then
+      rm -f "$part"; info "downloading $label again from the start (the source cannot continue the download)"
+    fi
+    [ "$try" -lt 3 ] || return 1
+    sleep "$try"; try=$((try + 1))
+  done
+}
 voicebox_app_version() { /usr/bin/plutil -extract CFBundleShortVersionString raw "$1/Contents/Info.plist" 2>/dev/null || true; }
+
+voicebox_stopped() {
+  if [ -s "$1" ]; then voicebox_fail "the download stopped at $(file_mb "$1") MB. The next try continues from there" keep
+  else voicebox_fail "the download failed ($2)"; fi
+}
 
 # install_voicebox <arch>: the pinned Voicebox.app into RUNTIME/voicebox (sha256 checked). Never stops the install:
 # a failure is written to STATE/voicebox.json with its reason. CVR_SKIP_VOICEBOX=1 skips it.
-# CVR_VOICEBOX_TARBALL / CVR_VOICEBOX_SHA256 (a local file and its sha256) exist for tests.
+# CVR_VOICEBOX_TARBALL / CVR_VOICEBOX_SHA256 (a local file and its sha256) exist for tests, and CVR_VOICEBOX_TEST_URL
+# (a server on this Mac, http://127.0.0.1:<port>/…). A download that stopped keeps its part file for the next try.
 install_voicebox() {
-  local arch="$1" want url app="$VOICEBOX_DIR/Voicebox.app" cur free
+  local arch="$1" want url app="$VOICEBOX_DIR/Voicebox.app" cur free part f
   if [ "${CVR_SKIP_VOICEBOX:-0}" = "1" ]; then voicebox_state skipped "turned off (CVR_SKIP_VOICEBOX=1)"; info "Voicebox skipped (CVR_SKIP_VOICEBOX=1)"; return 0; fi
   cur="$(voicebox_app_version "$app")"
   if [ -x "$app/Contents/MacOS/voicebox-server" ] && [ "$cur" = "$VOICEBOX_VERSION" ]; then
@@ -1179,17 +1212,28 @@ install_voicebox() {
   fi
   eval "want=\${CVR_VOICEBOX_SHA256:-\$VOICEBOX_SHA256_$arch}"
   case "$want" in [0-9a-f][0-9a-f][0-9a-f][0-9a-f]*) ;; *) voicebox_fail "no pinned checksum for this Mac ($arch)"; return 0 ;; esac
-  free="$(df -m "$ROOT" 2>/dev/null | awk 'NR==2{print $4}')"
-  if [ -n "$free" ] && [ "$free" -lt "$VOICEBOX_MB" ]; then voicebox_fail "not enough free disk (${free} MB free, about $VOICEBOX_MB MB needed)"; return 0; fi
-  voicebox_state installing
   mkdir -p "$TMP" "$RUNTIME"
-  local part="$TMP/voicebox.tar.gz.part"
+  part="$TMP/voicebox-$(printf '%s' "$want" | cut -c1-12).tar.gz.part"          # the checksum in the name: never the part of another version
+  for f in "$TMP"/voicebox*.part; do [ "$f" = "$part" ] || rm -f "$f"; done
+  free="$(df -m "$ROOT" 2>/dev/null | awk 'NR==2{print $4}')"
+  if [ -n "$free" ] && [ $((free + $(file_mb "$part"))) -lt "$VOICEBOX_MB" ]; then voicebox_fail "not enough free disk (${free} MB free, about $VOICEBOX_MB MB needed)"; return 0; fi
+  voicebox_state installing
   if [ -n "${CVR_VOICEBOX_TARBALL:-}" ]; then
     cp -f "$CVR_VOICEBOX_TARBALL" "$part" || { voicebox_fail "test tarball missing"; return 0; }
   else
     if [ "$arch" = arm64 ]; then url="$VOICEBOX_BASE_URL/Voicebox_aarch64.app.tar.gz"; else url="$VOICEBOX_BASE_URL/Voicebox_x64.app.tar.gz"; fi
-    info "downloading Voicebox $VOICEBOX_VERSION ($arch, about 600 MB)"
-    curl -fL --retry 3 --proto '=https' --tlsv1.2 -sS -o "$part" "$url" || { voicebox_fail "the download failed ($url)"; return 0; }
+    case "${CVR_VOICEBOX_TEST_URL:-}" in http://127.0.0.1:*) url="$CVR_VOICEBOX_TEST_URL" ;; esac
+    local label="Voicebox $VOICEBOX_VERSION for $arch" kept
+    kept="$(file_bytes "$part")"
+    # A part file that is already the whole file needs no download.
+    if [ "$kept" -eq 0 ] || [ "$(sha256_of "$part")" != "$want" ]; then
+      voicebox_download "$url" "$part" "$label" || { voicebox_stopped "$part" "$url"; return 0; }
+      # A part file that was damaged gives a wrong checksum: one more time, from the start.
+      if [ "$kept" -gt 0 ] && [ "$(sha256_of "$part")" != "$want" ]; then
+        rm -f "$part"; info "downloading $label again from the start (the part on this Mac was damaged)"
+        voicebox_download "$url" "$part" "$label" || { voicebox_stopped "$part" "$url"; return 0; }
+      fi
+    fi
   fi
   local got; got="$(sha256_of "$part")"
   [ "$got" = "$want" ] || { voicebox_fail "checksum mismatch (expected $want, got $got)"; return 0; }
@@ -1307,7 +1351,7 @@ cmd_install() {
   fi
   restart_serve_if_loaded
   restart_rc_if_loaded
-  rm -rf "$TMP"/*.part 2>/dev/null || true
+  find "$TMP" -maxdepth 1 -name '*.part' ! -name 'voicebox-*.part' -exec rm -rf {} + 2>/dev/null || true   # the free voice continues from its part file
   print_next_steps
   step "Done. Run the isolated Claude with:  \"$BIN/cvr-claude\""
 }

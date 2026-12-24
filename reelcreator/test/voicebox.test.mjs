@@ -144,3 +144,55 @@ test('setup.sh voicebox-install: sha256 checked, app unpacked, state ready / fai
     r = run({ CVR_SKIP_VOICEBOX: '1' }); assert.equal(state().state, 'skipped');
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 });
+
+test('setup.sh voicebox-install: a cut download continues from its part file; else the text says that it starts again', { skip: process.platform !== 'darwin' }, async () => {
+  const { spawn } = await import('node:child_process');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'vbcut-')), root = path.join(tmp, 'CreateViralReels');
+  fs.writeFileSync(path.join(fakeApp(path.join(tmp, 'pkg')), 'Contents', 'padding.bin'), crypto.randomBytes(6_000_000));
+  const tarball = path.join(tmp, 'vb.tar.gz');
+  assert.equal(spawnSync('tar', ['-czf', tarball, '-C', path.join(tmp, 'pkg'), 'Voicebox.app']).status, 0);
+  const data = fs.readFileSync(tarball), sha = crypto.createHash('sha256').update(data).digest('hex');
+  let cuts = 0, cutAt = 0, ranges = true, reqs = [];
+  const server = http.createServer((req, res) => {
+    const m = /bytes=(\d+)-/.exec(req.headers.range || ''), from = m && ranges ? +m[1] : 0;
+    reqs.push(m ? +m[1] : 0);
+    if (from >= data.length) { res.writeHead(416); return res.end(); }
+    res.writeHead(from ? 206 : 200, { 'content-length': data.length - from, ...(from ? { 'content-range': `bytes ${from}-${data.length - 1}/${data.length}` } : {}) });
+    if (cuts > 0) { cuts--; return res.write(data.subarray(from, from + cutAt), () => setTimeout(() => res.destroy(), 50)); }
+    res.end(data.subarray(from));
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const run = () => new Promise((done) => {
+    let out = ''; const c = spawn('bash', [SETUP, 'voicebox-install'], { env: { PATH: process.env.PATH, HOME: tmp, CVR_ROOT: root, CVR_VOICEBOX_SHA256: sha, CVR_VOICEBOX_TEST_URL: `http://127.0.0.1:${server.address().port}/v.tar.gz` } });
+    c.stdout.on('data', (d) => { out += d; }); c.stderr.on('data', (d) => { out += d; }); c.on('close', (code) => done({ code, out }));
+  });
+  const state = () => JSON.parse(fs.readFileSync(path.join(root, 'state', 'voicebox.json'), 'utf8'));
+  const part = path.join(root, 'tmp', `voicebox-${sha.slice(0, 12)}.tar.gz.part`), app = path.join(root, 'runtime', 'voicebox');
+  try {
+    // the connection stays bad: three tries, each continues, then a clear message and the part stays
+    cuts = 3; cutAt = 1_000_000;
+    let r = await run();
+    assert.equal(r.code, 0, r.out); assert.equal(state().state, 'failed');
+    assert.deepEqual(reqs, [0, 1_000_000, 2_000_000]);
+    assert.match(state().reason, /the download stopped at 3 MB\. The next try continues from there/);
+    assert.equal(fs.statSync(part).size, 3_000_000);
+    // "Try again": only the rest comes, and the checksum of the whole file is right
+    reqs = []; r = await run();
+    assert.match(r.out, /continues at 3 MB/); assert.deepEqual(reqs, [3_000_000]); assert.equal(state().state, 'ready'); assert.ok(!fs.existsSync(part));
+    // one cut in the middle: the same run continues by itself
+    fs.rmSync(app, { recursive: true }); reqs = []; cuts = 1; r = await run();
+    assert.deepEqual(reqs, [0, 1_000_000]); assert.equal(state().state, 'ready');
+    // a source that cannot continue: the text says that it starts again
+    fs.rmSync(app, { recursive: true }); fs.writeFileSync(part, data.subarray(0, 2_000_000)); ranges = false; reqs = []; r = await run();
+    assert.match(r.out, /again from the start \(the source cannot continue/); assert.deepEqual(reqs, [2_000_000, 0]); assert.equal(state().state, 'ready');
+    // a damaged part: the checksum finds it, one new download from the start
+    ranges = true; fs.rmSync(app, { recursive: true }); fs.writeFileSync(part, Buffer.alloc(2_000_000)); reqs = []; r = await run();
+    assert.match(r.out, /again from the start \(the part on this Mac was damaged/); assert.deepEqual(reqs, [2_000_000, 0]); assert.equal(state().state, 'ready');
+    // the whole file is there already: no download
+    fs.rmSync(app, { recursive: true }); fs.writeFileSync(part, data); reqs = []; r = await run();
+    assert.deepEqual(reqs, []); assert.equal(state().state, 'ready');
+    // a wrong file from the source: no install and no part stays
+    fs.rmSync(app, { recursive: true }); fs.writeFileSync(part.replace(sha.slice(0, 12), 'oldversion00'), 'x'); data[data.length - 1] ^= 1; r = await run();
+    assert.equal(state().state, 'failed'); assert.match(state().reason, /checksum mismatch/); assert.deepEqual(fs.readdirSync(path.join(root, 'tmp')).filter((f) => f.endsWith('.part')), []);
+  } finally { server.close(); fs.rmSync(tmp, { recursive: true, force: true }); }
+});

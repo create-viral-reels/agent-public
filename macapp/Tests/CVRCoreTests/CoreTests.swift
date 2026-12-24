@@ -126,6 +126,14 @@ func installedHome(paired: Bool = true, lastPollAgo: TimeInterval = 5) -> AppEnv
         t.feed(.info("downloading Voicebox 0.7.3 (arm64, about 600 MB)"))
         t.feed(.warn("Voicebox: the download failed (https://x)"))
         #expect(t.fraction() == 0)
+        // the installer continues a download: that is not "again". When it starts again, it says so.
+        #expect(t.downloadStarted(.info("downloading Voicebox 0.7.3 for arm64 (about 600 MB)")) == "Free voice" || t.current > 0)
+        var c = InstallTracker(InstallPlans.voice)
+        c.feed(.step("Voicebox 0.7.3 -> /x/runtime/voicebox"))
+        #expect(c.downloadStarted(.info("downloading Voicebox 0.7.3 for arm64 (about 600 MB)")) == "Free voice")
+        #expect(c.downloadStarted(.info("downloading Voicebox 0.7.3 for arm64 (continues at 252 MB)")) == nil)
+        let restart = InstallLine.info("downloading Voicebox 0.7.3 for arm64 again from the start (the source cannot continue the download)")
+        #expect(c.downloadStarted(restart) == "Free voice" && InstallTracker.saysAgain(restart))
         #expect(t.lastWarn == "Voicebox: the download failed (https://x)")
         t.feed(.fail("not enough disk"))
         #expect(t.lastFail == "not enough disk")
@@ -287,6 +295,86 @@ func installedHome(paired: Bool = true, lastPollAgo: TimeInterval = 5) -> AppEnv
         s.jobs = []
         #expect(AgentDetector.menuState(s, serverBundleVersion: "agent c, engine d") == .needsUpdate)
         #expect(AgentDetector.menuState(s, serverBundleVersion: nil) != .needsUpdate)
+    }
+
+    /// All 32 combinations of: paired, agent runs, contact with the server, a reel in work, an update that waits.
+    @Test func everyCombinationHasOneState() {
+        var seen = 0
+        for paired in [true, false] { for running in [true, false] { for contact in [true, false] { for job in [true, false] { for update in [true, false] {
+            let env = installedHome(lastPollAgo: contact ? 5 : 600)
+            if !paired { sqlite(env.agentDB, "DELETE FROM settings WHERE key='agent_id'") }
+            var s = AgentDetector(env: env, launchdProbe: { running ? .running : .notRunning }).snapshot()
+            if job { s.jobs = [AgentJob(id: "j", type: "render", status: "running", stage: "voice", pct: 30)] }
+            s.installedBundleVersion = "agent a, engine b"
+            let st = AgentDetector.status(s, serverBundleVersion: update ? "agent c, engine d" : "agent a, engine b")
+            let name = "paired \(paired), running \(running), contact \(contact), job \(job), update \(update)"
+            let want: (String, String?, Int?, String, Bool) =
+                !paired ? ("This Mac is not connected", nil, nil, "setup", false)
+                : !running || !contact ? ("Offline", update ? "Needs update" : nil, nil, "ready", update)
+                : job ? ("Working on a reel: voice 30%", update ? "Needs update" : nil, 30, "ready", false)
+                : update ? ("Needs update", nil, nil, "update", true)
+                : ("Connected", nil, nil, "ready", false)
+            #expect(st.title == want.0, "\(name)")
+            #expect(st.secondLine == want.1, "\(name)")
+            #expect(st.dockPercent == want.2, "\(name)")
+            #expect(st.panelState == want.3, "\(name)")
+            #expect(st.offersUpdate == want.4, "\(name)")
+            seen += 1
+        } } } } }
+        #expect(seen == 32)
+    }
+
+    // ---- the version of the bundle
+
+    private func put(_ f: URL, _ text: String) {
+        try! FileManager.default.createDirectory(at: f.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try! text.write(to: f, atomically: true, encoding: .utf8)
+    }
+    private func setupFolder(_ env: AppEnvironment, version: String, agent: String = "// agent\n", engine: String = "// engine\n") {
+        put(env.setupDir.appendingPathComponent("agent/setup.sh"), "#!/bin/bash\n")
+        put(env.setupDir.appendingPathComponent("agent/reelcreator/main.mjs"), agent)
+        put(env.setupDir.appendingPathComponent("engine/cli.mjs"), engine)
+        put(env.setupDir.appendingPathComponent("VERSION"), version + "\n")
+    }
+    /// The panel repository builds a bundle from the same small tree and expects the same value
+    /// (saas/api/tests/features/test_panel_desktop.py: BUNDLE_VERSION).
+    private static let vector = "agent sha256:dbed573d3de0, engine sha256:7807221bde2e"
+
+    @Test func theMacAndTheServerMakeTheSameContentVersion() {
+        let env = installedHome()
+        setupFolder(env, version: "agent 3fdcc22, engine 7ca2a34")
+        #expect(BundleVersion.content(of: env.setupDir) == .version(Self.vector))
+        // what does not reach the agent changes nothing: the app, a readme file, the tests, a Finder file
+        for f in ["agent/macapp/x.swift", "agent/README.md", "agent/reelcreator/test/a.test.mjs", "engine/test/b.mjs", "engine/.DS_Store", "SHA256"] { put(env.setupDir.appendingPathComponent(f), "x") }
+        #expect(BundleVersion.content(of: env.setupDir) == .version(Self.vector))
+        put(env.setupDir.appendingPathComponent("agent/setup.sh"), "#!/bin/bash\n# new\n")
+        #expect(BundleVersion.content(of: env.setupDir) != .version(Self.vector))
+    }
+
+    @Test func anOldFormMacGetsARightAnswer() {
+        func state(_ env: AppEnvironment, _ server: String?) -> MenuState {
+            var s = AgentDetector(env: env, launchdProbe: { .running }, waitForContent: true).snapshot(); s.lastPollAt = Date()
+            return AgentDetector.menuState(s, serverBundleVersion: server)
+        }
+        let same = installedHome(); setupFolder(same, version: "agent 3fdcc22, engine 7ca2a34")
+        #expect(state(same, Self.vector) == .connected)                    // only the form of the version is new
+        let agent = installedHome(); setupFolder(agent, version: "agent 3fdcc22, engine 7ca2a34", agent: "// old agent\n")
+        #expect(state(agent, Self.vector) == .needsUpdate)                 // a real update of the agent
+        let engine = installedHome(); setupFolder(engine, version: "agent 3fdcc22, engine 7ca2a34", engine: "// old engine\n")
+        #expect(state(engine, Self.vector) == .needsUpdate)                // a real update of the engine
+        setupFolder(engine, version: Self.vector)                           // the update writes the new form
+        #expect(state(engine, Self.vector) == .connected)
+        #expect(state(engine, "agent 3fdcc22, engine 522e1f7") == .connected)      // the server went back to an old build
+        #expect(state(engine, nil) == .connected)
+        // an update that stopped in the middle: the folder is new, the installed agent is not
+        setupFolder(agent, version: "agent 3fdcc22, engine 7ca2a34"); put(agent.setupDir.appendingPathComponent("VERSION.next"), Self.vector)
+        #expect(state(agent, Self.vector) == .needsUpdate)
+    }
+
+    @Test func aContentVersionThatIsNotKnownYetClaimsNoUpdate() {
+        #expect(!BundleVersion.updateWaits(installed: "agent a, engine b", content: .pending, server: Self.vector))
+        #expect(BundleVersion.updateWaits(installed: "agent a, engine b", content: .none, server: Self.vector))
+        #expect(!BundleVersion.updateWaits(installed: nil, content: .none, server: Self.vector))
     }
 
     @Test func jobsComeFromTheDatabase() {

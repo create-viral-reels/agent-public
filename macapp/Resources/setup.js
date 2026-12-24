@@ -55,7 +55,10 @@
   }
 
   function draw(st) {
-    var head = st.existingAgent
+    // the state of this Mac: the same words and the same order as the menu bar
+    var mac = st.mac || {}, off = mac.state === 'offline';
+    var head = off ? ['This Mac is offline', 'The agent on this Mac does not run, or it cannot reach the server. Check your internet connection.']
+      : st.existingAgent
       ? ['This Mac is connected', 'The agent was already on this Mac. The app did not change it.']
       : st.complete ? ['This Mac is ready', 'It renders your reels and runs Claude with your own account.']
       : ['Set up this Mac', 'Reels render on your own Mac. The app gets the tools and connects the Mac to your account. You do not need Terminal.'];
@@ -63,9 +66,12 @@
     // "Needs update": one message, one primary button, and "Later"
     if (st.update) h += '<section class="card pad updatecard" role="alert" data-step="update"><h3>An update for this Mac is ready</h3>' +
       '<p>The app gets the new agent and reel engine from the server. The Mac stays connected. A reel that renders now starts again after the update.</p>' +
+      (st.updateError ? '<div class="errline" role="alert">' + IC.alert + '<span>The update did not finish. ' + esc(st.updateError) + '</span></div>' : '') +
       '<div class="row acts"><button type="button" class="btn primary" data-act="update">Update now</button>' +
       '<button type="button" class="btn ghost" data-act="updateLater">Later</button></div></section>';
-    if (st.existingAgent || st.complete) h += '<div class="okline" role="status">' + IC.check + '<span>' + esc(st.existingAgent ? 'This Mac is connected' : 'Setup is complete') + '</span></div>';
+    if (off) h += '<div class="errline macstate" role="alert">' + IC.alert + '<span>Offline' + (mac.second ? ' · ' + esc(mac.second) : '') + '</span></div>';
+    else if (mac.state === 'working' && !st.busy) h += '<div class="okline macstate" role="status">' + IC.check + '<span>' + esc(mac.title) + (mac.second ? ' · ' + esc(mac.second) : '') + '</span></div>';
+    else if (st.existingAgent || st.complete) h += '<div class="okline" role="status">' + IC.check + '<span>' + esc(st.existingAgent ? 'This Mac is connected' : 'Setup is complete') + '</span></div>';
     h += '<div class="card pad overall"><div class="top"><b>' + st.overallPercent + '%</b><span class="hint">' +
       esc(progressText(st)) +
       '</span></div><div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="' + st.overallPercent + '"><i data-w="' + st.overallPercent + '"></i></div></div>';

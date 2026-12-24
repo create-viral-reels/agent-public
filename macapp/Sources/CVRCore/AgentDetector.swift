@@ -29,6 +29,7 @@ public struct AgentSnapshot: Equatable {
     public var voiceState: String? = nil       // state/voicebox.json: installing | ready | failed | skipped
     public var voiceReason: String? = nil
     public var installedBundleVersion: String? = nil
+    public var installedContent: BundleVersion.Content = .none     // only for a VERSION file in the old form
     public init() {}
 
     /// The Mac has an agent that is paired (or one whose database the app cannot read: the app leaves that one alone).
@@ -63,9 +64,11 @@ public struct AgentDetector {
     public let env: AppEnvironment
     /// Gives the launchd state of the agent. A test gives its own.
     public var launchdProbe: () -> LaunchdState
+    private let content: ContentCache
 
-    public init(env: AppEnvironment, launchdProbe: (() -> LaunchdState)? = nil) {
+    public init(env: AppEnvironment, launchdProbe: (() -> LaunchdState)? = nil, waitForContent: Bool = false) {
         self.env = env
+        content = ContentCache(wait: waitForContent)
         if let p = launchdProbe { self.launchdProbe = p }
         else if env.isTestHome && !env.isLiveHook {
             // A test home has no real LaunchAgent. The stub installer writes this file.
@@ -97,7 +100,10 @@ public struct AgentDetector {
         }
         if let v = try? String(contentsOf: env.setupDir.appendingPathComponent("VERSION"), encoding: .utf8) {
             let t = v.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !t.isEmpty { s.installedBundleVersion = t }
+            if !t.isEmpty {
+                s.installedBundleVersion = t
+                if !BundleVersion.isContentForm(t) { s.installedContent = content.get(env.setupDir, version: t) }
+            }
         }
         if fm.fileExists(atPath: env.agentDB.path) {
             if let db = AgentDB.read(env.agentDB) {
@@ -114,25 +120,36 @@ public struct AgentDetector {
         return s
     }
 
-    /// The text of the menu bar item. `serverBundleVersion` is the version that the server has now, when known.
+    /// The ONE state of this Mac. The order is fixed, and the panel uses the same order (agentState in app.js):
+    ///   1. Offline: the agent does not run, or it did not reach the server for 2 minutes.
+    ///   2. Working on a reel (or a job).
+    ///   3. Needs update.
+    ///   4. Connected.
+    /// An update that waits under "Offline" or "Working" is a second line. It never takes the place of the first.
+    /// `serverBundleVersion` is the version that the server has now, when known.
+    public static func status(_ s: AgentSnapshot, serverBundleVersion: String?, setupRuns: Bool = false, now: Date = Date()) -> MacStatus {
+        guard s.connected else { return MacStatus(main: setupRuns ? .working("Setup in progress") : .notSetUp) }
+        let update = BundleVersion.updateWaits(installed: s.installedBundleVersion, content: s.installedContent, server: serverBundleVersion)
+        // A database that the app cannot read tells no time of contact: then only launchd counts.
+        let contact = s.lastPollAt.map { now.timeIntervalSince($0) < 120 } ?? (s.pairing == .unknown && s.launchd == .running)
+        guard s.launchd != .notRunning, contact else { return MacStatus(main: .offline, updateWaits: update) }
+        if let j = liveJob(s) {
+            return MacStatus(main: .working(jobText(j, more: liveJobs(s).count - 1)), updateWaits: update, dockPercent: j.isReel ? max(0, min(100, j.pct ?? 0)) : nil)
+        }
+        return MacStatus(main: update ? .needsUpdate : .connected, updateWaits: update)
+    }
+
     public static func menuState(_ s: AgentSnapshot, serverBundleVersion: String?, now: Date = Date()) -> MenuState {
-        guard s.connected else { return .notSetUp }
-        // A reel in work comes first, also when the server has a newer agent. The update waits until the work ends.
-        let live = s.jobs.filter { ["received", "running", "uploading", "reporting"].contains($0.status) }
-        if s.launchd != .notRunning, let j = live.first(where: { $0.status == "running" }) ?? live.first { return .working(jobText(j, more: live.count - 1)) }
-        if let sv = serverBundleVersion, let iv = s.installedBundleVersion, !sv.isEmpty, sv != iv { return .needsUpdate }
-        guard s.launchd != .notRunning else { return .offline }
-        if let t = s.lastPollAt, now.timeIntervalSince(t) < 120 { return .connected }
-        if s.pairing == .unknown && s.launchd == .running { return .connected }
-        return .offline
+        status(s, serverBundleVersion: serverBundleVersion, now: now).main
     }
 
     /// The status of one job (for "Your reel is ready"), or nil.
     public func jobStatus(_ id: String) -> String? { AgentDB.status(env.agentDB, id) }
 
     /// The job that the menu bar item and the Dock show: the first that runs.
+    static func liveJobs(_ s: AgentSnapshot) -> [AgentJob] { s.jobs.filter { ["received", "running", "uploading", "reporting"].contains($0.status) } }
     public static func liveJob(_ s: AgentSnapshot) -> AgentJob? {
-        let live = s.jobs.filter { ["received", "running", "uploading", "reporting"].contains($0.status) }
+        let live = liveJobs(s)
         return live.first(where: { $0.status == "running" }) ?? live.first
     }
 

@@ -26,7 +26,7 @@ try:
     app.wait(lambda s: s['page'] == 'panel' and '#/login' in s['url'], 10, 'the sign-in page of the panel')
     app.wait_js("return !!document.getElementById('loginbtn') && !document.getElementById('login').hidden", 10, 'the sign-in form')
     app.wait_js("return !!document.getElementById('mac').textContent", 8, 'setMac')
-    check('R17', 'a Mac that is not set up: the panel hears "setup" and no agent id', app.js("return document.getElementById('mac').textContent") == '{"state":"setup","agentId":""}')
+    check('R17', 'a Mac that is not set up: the panel hears "setup" and no agent id', app.js("return document.getElementById('mac').textContent") == '{"state":"setup","agentId":"","update":false}')
     app.js("document.getElementById('loginbtn').click()")
     s = app.wait(lambda s: s['page'] == 'setup' and s['setup']['signedIn'] is True, 15, 'back on the setup page, signed in')
     check('R3', 'after the sign-in the app goes back to the setup by itself', s['setup']['next'] == 'connect' and s['setup']['email'] == EMAIL)

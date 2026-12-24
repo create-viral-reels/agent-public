@@ -101,8 +101,15 @@ case "$cmd" in
   voicebox-install)
     step "Voicebox 0.7.3 -> $ROOT/runtime/voicebox"
     mkdir -p "$ROOT/state"
-    info "downloading Voicebox 0.7.3 (arm64, about 600 MB)"
-    grow "$ROOT/tmp/voicebox.tar.gz.part" 651408053
+    part="$ROOT/tmp/voicebox-abcdef012345.tar.gz.part"
+    if [ -s "$part" ]; then info "downloading Voicebox 0.7.3 for arm64 (continues at $(( $(stat -f %z "$part") / 1000000 )) MB)"; sleep 2.5
+    else info "downloading Voicebox 0.7.3 for arm64 (about 600 MB)"; fi
+    if once stub-cut-voice; then         # the real installer keeps the part file of a download that stopped
+      mkdir -p "$ROOT/tmp"; dd if=/dev/zero of="$part" bs=1 count=0 seek=252000000 2>/dev/null; sleep "$SPEED"; sleep 1
+      printf '{"state":"failed","reason":"the download stopped at 252 MB. The next try continues from there","version":"0.7.3"}\n' > "$ROOT/state/voicebox.json"
+      printf '  \033[33m!\033[0m Voicebox: the download stopped at 252 MB. The next try continues from there\n' >&2; exit 0
+    fi
+    grow "$part" 651408053
     if once stub-fail-voice; then
       printf '{"state":"failed","reason":"the download failed (https://voice.example/app.tar.gz)","version":"0.7.3"}\n' > "$ROOT/state/voicebox.json"
       printf '  \033[33m!\033[0m Voicebox: the download failed (reels still work with the other voices; run install again to retry)\n' >&2; exit 0
