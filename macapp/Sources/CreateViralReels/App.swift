@@ -144,14 +144,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         status = st
         browser?.macInfo = (st.panelState, snap.agentId, st.updateWaits)
         browser?.tellPanel()
-        if changed { browser?.setupChanged() }      // the setup page shows the same state
-        watchJobs(snap)
+        watchJobs(snap)        // the Dock changes in the same step as the menu, before a page or a test reads the state
         stateLine?.title = st.title
         statusItem?.button?.toolTip = "Create Viral Reels: \(st.title)" + (st.secondLine.map { ". \($0)" } ?? "")
         secondLine?.title = st.secondLine ?? ""
         secondLine?.isHidden = st.secondLine == nil
         updateItem?.isHidden = !st.offersUpdate
         loginItem?.state = loginEnabled ? .on : .off
+        if changed { browser?.setupChanged() }      // the setup page shows the same state
         writeTestState()
     }
 

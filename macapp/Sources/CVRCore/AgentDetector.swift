@@ -213,8 +213,16 @@ struct AgentDB {
     }
 
     static func read(_ url: URL) -> AgentDB? {
+        if let r = read(url.path, SQLITE_OPEN_READONLY) { return r }
+        // A stopped agent: its database is in WAL mode and has no -wal file. SQLite can then read it only as a file that
+        // nobody changes. The app makes no file next to it.
+        guard !FileManager.default.fileExists(atPath: url.path + "-wal") else { return nil }
+        return read(url.absoluteString + "?immutable=1", SQLITE_OPEN_READONLY | SQLITE_OPEN_URI)
+    }
+
+    private static func read(_ name: String, _ flags: Int32) -> AgentDB? {
         var db: OpaquePointer?
-        guard sqlite3_open_v2(url.path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK, let db else { sqlite3_close(db); return nil }
+        guard sqlite3_open_v2(name, &db, flags, nil) == SQLITE_OK, let db else { sqlite3_close(db); return nil }
         defer { sqlite3_close(db) }
         sqlite3_busy_timeout(db, 400)
         var r = AgentDB()

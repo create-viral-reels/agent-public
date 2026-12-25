@@ -276,6 +276,18 @@ func installedHome(paired: Bool = true, lastPollAgo: TimeInterval = 5) -> AppEnv
         #expect(s.pairing == .unknown && s.connected)   // the app does not offer a new setup for it
     }
 
+    /// The real agent uses WAL. After a clean stop there is no -wal and no -shm file, and a plain read-only open fails.
+    @Test func aStoppedAgentKeepsItsIdentity() {
+        let env = installedHome()
+        sqlite(env.agentDB, "PRAGMA journal_mode=WAL; INSERT OR REPLACE INTO settings VALUES ('test','1'); PRAGMA wal_checkpoint(TRUNCATE)")
+        // SQLite of Node deletes the two files at a clean stop. SQLite of macOS keeps them.
+        for e in ["-wal", "-shm"] { try? FileManager.default.removeItem(atPath: env.agentDB.path + e) }
+        let s = AgentDetector(env: env, launchdProbe: { .notRunning }).snapshot()
+        #expect(s.pairing == .paired && !s.agentId.isEmpty)
+        #expect(AgentDetector.menuState(s, serverBundleVersion: nil) == .offline)
+        #expect(!FileManager.default.fileExists(atPath: env.agentDB.path + "-shm") && !FileManager.default.fileExists(atPath: env.agentDB.path + "-wal"))
+    }
+
     @Test func menuStates() {
         let env = installedHome(lastPollAgo: 600)
         var s = AgentDetector(env: env, launchdProbe: { .running }).snapshot()

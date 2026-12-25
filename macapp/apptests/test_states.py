@@ -65,6 +65,16 @@ try:
             if t != first + (' · Needs update' if update else ''): bad.append((first, update, t))
     check('R17', 'all 32 combinations: the menu, its second line, the Dock, the setup page and the panel message agree', n == 32 and not bad, str(bad[:3]))
 
+    # ---- the agent stopped: its database is in WAL mode, with no -wal and no -shm file (SQLite of Node deletes them)
+    c = sqlite3.connect(db_of(home)); c.execute("INSERT OR REPLACE INTO settings VALUES ('agent_id', ?)", (AID,)); c.execute('DELETE FROM jobs'); c.commit()
+    c.execute('PRAGMA journal_mode=WAL'); c.execute("INSERT OR REPLACE INTO settings VALUES ('x','1')"); c.commit(); c.execute('PRAGMA wal_checkpoint(TRUNCATE)'); c.close()
+    for e in ('-wal', '-shm'):
+        if os.path.exists(db_of(home) + e): os.remove(db_of(home) + e)
+    open(LD, 'w').write('stopped\n'); open(os.path.join(SD, 'VERSION'), 'w').write('agent old0000, engine old1111\n')
+    app.native('menu'); s = app.state()
+    check('R17', 'the agent stopped: the panel still hears which Mac this is, and that an update waits', s['menu'] == 'Offline' and s['mac'] == {'state': 'ready', 'agentId': AID, 'update': True}, str(s['mac']))
+    c = sqlite3.connect(db_of(home)); c.execute('PRAGMA journal_mode=DELETE'); c.close()
+
     # ---- the version of the bundle
     sql(home, 'DELETE FROM jobs'); open(LD, 'w').write('running\n')
     def poll(): sql(home, "INSERT OR REPLACE INTO settings VALUES ('last_poll_at', ?)", (str(int(time.time() * 1000)),))

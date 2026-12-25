@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
   studioArgs, studioPrompt, voicePlan, cleanVoiceOptions, cleanRecording, offlineVoiceError, voiceSummary, cleanStyleSettings,
   applyStyleSettings, phoneCopyPath, cleanStops, readStops, stopStills, waitStopAnswer, runStops, stopChangePrompt, MODEL_SIZE,
@@ -16,6 +17,9 @@ import { coreAudio, coreAudioArgs, CLASSIC_MOOD, MUSIC_MOODS, parseSpeakers, app
 import { NARRATOR_TEMPLATES } from '../lib/jobs/kit.mjs';
 import { buildArgs } from '../lib/claude.mjs';
 
+// The engine of the saas repository. Two layouts: the agent folder inside saas (CI), or the two repositories side by side.
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const ENGINE = ['../../../engine', '../../../saas/engine'].map((p) => path.resolve(HERE, p)).find((p) => fs.existsSync(path.join(p, 'studio'))) || '';
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'rc-wire-'));
 const proj = (reel = {}) => { const d = tmp(); fs.mkdirSync(path.join(d, 'build'), { recursive: true }); fs.writeFileSync(path.join(d, 'reel.json'), JSON.stringify(reel)); return d; };
 const readReel = (d) => JSON.parse(fs.readFileSync(path.join(d, 'reel.json'), 'utf8'));
@@ -105,8 +109,8 @@ test('dialogue: the characters "voices" setting → reel.json voice.speakers', (
 });
 
 // ── Track 3: template settings, CVR Animation ───────────────────────────────────────────────────────────────────
-test('template settings: only the style.json choices reach reel.json (cvr-animation "stage")', () => {
-  const st = JSON.parse(fs.readFileSync(path.resolve('../../saas/engine/studio/styles/cvr-animation/style.json'), 'utf8'));
+test('template settings: only the style.json choices reach reel.json (cvr-animation "stage")', { skip: !ENGINE && 'the engine of the saas repository is not on this Mac' }, () => {
+  const st = JSON.parse(fs.readFileSync(path.join(ENGINE, 'studio/styles/cvr-animation/style.json'), 'utf8'));
   assert.deepEqual(cleanStyleSettings({ stage: 'harbor', other: 'x' }, st), { stage: 'harbor' });
   assert.deepEqual(cleanStyleSettings({ stage: 'moon' }, st), {});
   const d = proj({ style: 'cvr-animation' });
