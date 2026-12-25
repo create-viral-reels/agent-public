@@ -184,6 +184,7 @@ func installedHome(paired: Bool = true, lastPollAgo: TimeInterval = 5) -> AppEnv
         let engine = SetupEngine(env: env, log: AppLog(env.logFile))
         engine.setAuth(true)
         engine.resumeIfInterrupted(); engine.updateAgent(); engine.start(.tools); engine.start(.connect); engine.start(.voice)
+        engine.settle()
         #expect(!engine.isBusy)
         #expect(engine.view().steps.allSatisfy { $0.status != .running })
         #expect(!FileManager.default.fileExists(atPath: env.setupDir.path) && !FileManager.default.fileExists(atPath: env.downloadsDir.path))
@@ -252,6 +253,7 @@ func installedHome(paired: Bool = true, lastPollAgo: TimeInterval = 5) -> AppEnv
         touch(env.home.appendingPathComponent("fake-launchd-state"), "running")
         touch(env.setupDir.appendingPathComponent("VERSION"), "agent old0000, engine old1111\n")
         let engine = SetupEngine(env: env, log: AppLog(env.logFile))
+        engine.settle()
         #expect(engine.viewJSON()["update"] as? Bool == false)                                  // the server version is not known
         let j = SetupEngine.json(engine.view(), env: env, signedIn: true, email: "", busy: false, pairing: nil, update: true)
         #expect(j["update"] as? Bool == true)
@@ -580,5 +582,37 @@ func installedHome(paired: Bool = true, lastPollAgo: TimeInterval = 5) -> AppEnv
         #expect(code == 128 + 15)
         try? await Task.sleep(nanoseconds: 5_000_000_000)
         #expect(!FileManager.default.fileExists(atPath: marker.path))   // the background child did not continue
+    }
+
+    /// The app froze when other work of the main loop asked for the state during the wait for launchctl.
+    @MainActor @Test func theWaitForLaunchctlDoesNotRunOtherWorkOfTheApp() throws {
+        let tool = tempHome().appendingPathComponent("launchctl")
+        try "#!/bin/bash\necho 'state = running'\nexec 1>&- 2>&-\nsleep 1\n".write(to: tool, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: tool.path)
+        final class Seen: @unchecked Sendable { var inside = false, waits = true }
+        let seen = Seen()
+        RunLoop.main.perform { if seen.waits { seen.inside = true } }
+        DispatchQueue.main.async { if seen.waits { seen.inside = true } }
+        let st = AgentDetector.launchctlState(label: "x", tool: tool.path)
+        seen.waits = false
+        #expect(st == .running)
+        #expect(!seen.inside)
+    }
+
+    /// The main thread copies the state while the engine waits for a slow launchctl, and a second question does not wait.
+    @MainActor @Test func theStateIsReadyWhileLaunchctlIsSlow() {
+        let env = installedHome()
+        let engine = SetupEngine(env: env, log: AppLog(env.logFile))
+        engine.detector = AgentDetector(env: env, launchdProbe: { Thread.sleep(forTimeInterval: 2); return .running })
+        engine.refresh()
+        Thread.sleep(forTimeInterval: 0.2)
+        let t = Date()
+        _ = engine.state; _ = engine.viewJSON(); _ = engine.view(); _ = engine.isBusy; engine.refresh(); engine.stop {}
+        #expect(Date().timeIntervalSince(t) < 0.2)
+
+        let cache = ProbeCache()
+        var inner = LaunchdState.running
+        #expect(cache.get { inner = cache.get { .notRunning }; return .running } == .running)      // on 1.0.3 this line never ends
+        #expect(inner == .unknown)
     }
 }

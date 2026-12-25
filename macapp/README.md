@@ -86,6 +86,8 @@ python3 macapp/apptests/test_setup.py    # one test file alone (the app must be 
 | `apptests/test_existing.py` | R9 R10 R17, notification, Dock | a home with a paired agent: nothing changes (checksums), all menu states, Dock, notification |
 | `apptests/test_states.py` | R7 R10 R17 | all 32 combinations of paired, running, contact, reel and update; the version of the bundle (web-only, engine, agent, old form, a stopped update); the free voice continues after a cut |
 | `apptests/test_window.py` | R14 R15 R16 R17, drop, shortcuts, window frame, offline | sign-in stays, file window, downloads, a change in a browser shows in the app, new panel build, offline and recovery, menus |
+| `apptests/test_freeze.py` | the app never freezes | the main thread answers in less than 1 second while launchctl, the database and an unpack are slow, and at a quit |
+| `apptests/long_run.py` | the same, for 20 minutes or more | run it by hand before a release: all state changes, pauses and page loads, with a watchdog |
 
 `test_design.py` reads the panel's `app.css` from `../saas/app.css` next to the agent repository, or from `CVR_PANEL_CSS`.
 

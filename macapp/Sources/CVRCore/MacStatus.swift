@@ -57,9 +57,9 @@ public enum BundleVersion {
         p.currentDirectoryURL = setupDir
         p.environment = ["PATH": "/usr/bin:/bin:/usr/sbin:/sbin"]
         p.standardOutput = out; p.standardError = FileHandle.nullDevice
-        do { try p.run() } catch { return .none }
+        guard let ended = try? p.start() else { return .none }
         let d = out.fileHandleForReading.readDataToEndOfFile()
-        p.waitUntilExit()
+        ended.wait()
         let t = (String(data: d, encoding: .utf8) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         return p.terminationStatus == 0 && isContentForm(t) ? .version(t) : .none
     }

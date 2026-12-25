@@ -70,7 +70,10 @@ public struct AgentDetector {
         self.env = env
         content = ContentCache(wait: waitForContent)
         if let p = launchdProbe { self.launchdProbe = p }
-        else if env.isTestHome && !env.isLiveHook {
+        else if let tool = env.hooks["CVR_APP_LAUNCHCTL"] {
+            // A test of the real way to ask, with a program that stands in for launchctl.
+            self.launchdProbe = AgentDetector.cachedLaunchctl(tool)
+        } else if env.isTestHome && !env.isLiveHook {
             // A test home has no real LaunchAgent. The stub installer writes this file.
             let f = env.home.appendingPathComponent("fake-launchd-state")
             self.launchdProbe = {
@@ -79,12 +82,21 @@ public struct AgentDetector {
             }
         } else {
             // `launchctl print` starts a process: ask at most one time in 5 seconds.
-            let cache = ProbeCache()
-            self.launchdProbe = { cache.get { AgentDetector.launchctlState(label: agentLabel) } }
+            self.launchdProbe = AgentDetector.cachedLaunchctl("/bin/launchctl")
         }
     }
 
+    private static func cachedLaunchctl(_ tool: String) -> () -> LaunchdState {
+        let cache = ProbeCache()
+        return { cache.get { launchctlState(label: agentLabel, tool: tool) } }
+    }
+
+    /// True in the app with a window. Its main thread must not read this Mac: a debug build stops there.
+    public static var mainThreadMustNotRead = false
+
+    /// Reads files, the database and launchd, so it can take some time.
     public func snapshot() -> AgentSnapshot {
+        assert(!(AgentDetector.mainThreadMustNotRead && Thread.isMainThread), "the main thread reads the state of this Mac")
         let fm = FileManager.default
         let root = env.agentRoot
         func has(_ p: String) -> Bool { fm.fileExists(atPath: root.appendingPathComponent(p).path) }
@@ -165,14 +177,16 @@ public struct AgentDetector {
     }
 
     /// `launchctl print` only reads the state of the service.
-    public static func launchctlState(label: String) -> LaunchdState {
+    public static func launchctlState(label: String, tool: String = "/bin/launchctl") -> LaunchdState {
         let p = Process()
-        p.executableURL = URL(fileURLWithPath: "/bin/launchctl")
+        p.executableURL = URL(fileURLWithPath: tool)
         p.arguments = ["print", "gui/\(getuid())/\(label)"]
-        let out = Pipe(); p.standardOutput = out; p.standardError = Pipe()
-        do { try p.run() } catch { return .unknown }
+        let out = Pipe(); p.standardOutput = out; p.standardError = FileHandle.nullDevice
+        guard let ended = try? p.start() else { return .unknown }
+        // A launchctl that hangs does not stop the state for ever.
+        DispatchQueue.global().asyncAfter(deadline: .now() + 5) { if p.isRunning { p.terminate() } }
         let data = out.fileHandleForReading.readDataToEndOfFile()
-        p.waitUntilExit()
+        ended.wait()
         if p.terminationStatus != 0 { return .notRunning }
         let text = String(data: data, encoding: .utf8) ?? ""
         for line in text.split(separator: "\n") {
@@ -183,14 +197,33 @@ public struct AgentDetector {
     }
 }
 
+extension Process {
+    /// Starts the program. `wait()` on the result blocks the thread until the program ends.
+    /// Do not use `waitUntilExit`: on the main thread it runs the main loop, so other work of the app starts inside the wait.
+    /// That work can ask for the same state, and then the app waits for its own lock and freezes.
+    func start() throws -> DispatchSemaphore {
+        let ended = DispatchSemaphore(value: 0)
+        terminationHandler = { _ in ended.signal() }
+        try run()
+        return ended
+    }
+}
+
 final class ProbeCache {
     private var value: LaunchdState = .unknown
     private var at = Date.distantPast
     private let lock = NSLock()
+    private var asks = false
+    /// The lock is free while `f` runs. A caller that comes in that time gets the last value and does not wait.
     func get(_ f: () -> LaunchdState) -> LaunchdState {
+        lock.lock()
+        if asks || Date().timeIntervalSince(at) <= 5 { defer { lock.unlock() }; return value }
+        asks = true
+        lock.unlock()
+        let v = f()
         lock.lock(); defer { lock.unlock() }
-        if Date().timeIntervalSince(at) > 5 { value = f(); at = Date() }
-        return value
+        value = v; at = Date(); asks = false
+        return v
     }
 }
 

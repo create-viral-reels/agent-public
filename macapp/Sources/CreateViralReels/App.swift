@@ -44,17 +44,44 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         return nil
     }
 
+    // The rule of this file: the main thread never waits. It copies engine.state, and it never reads a program, the
+    // database or a lock that another thread holds during such work. test_freeze.py and long-run.py measure it.
+
+    /// Runs `f` on the main thread, also inside an open menu, a message window or a quit that waits.
+    static func onMain(_ f: @escaping () -> Void) {
+        RunLoop.main.perform(inModes: [.common, .modalPanel, .eventTracking], block: f)
+        CFRunLoopWakeUp(CFRunLoopGetMain())
+    }
+
     func applicationDidFinishLaunching(_ n: Notification) {
         guard let res = AppDelegate.resourcesDir() else { fputs("Create Viral Reels: the pages of the app are missing from the bundle\n", stderr); exit(2) }
         log.write("app: start \(appVersion)\(env.isLiveHook ? " (test mode: the live hook)" : env.isTestHome ? " (test home)" : "")")
+        AgentDetector.mainThreadMustNotRead = true
+        // The live test of a release measures the main thread too. A usual start has no watchdog.
+        if env.isLiveHook { watchdog = MainThreadWatchdog(env.home.appendingPathComponent("app-watchdog.json")) }
+        else if let f = testEnv["CVR_APP_WATCHDOG"] { watchdog = MainThreadWatchdog(URL(fileURLWithPath: f)) }
         buildMainMenu()
         browser = Browser(env: env, engine: engine, log: log, resources: res)
         browser.onStateChange = { [weak self] in self?.writeTestState() }
-        engine.onChange = { [weak self] in DispatchQueue.main.async { self?.browser.setupChanged(); self?.refreshStatus() } }
+        engine.onChange = { [weak self] in AppDelegate.onMain { self?.browser.setupChanged(); self?.applyState() } }
+        engine.onRefresh = { [weak self] in AppDelegate.onMain { self?.applyState() } }
         buildStatusItem()
+        engine.refresh { [weak self] in AppDelegate.onMain { self?.firstPage() } }
+
+        // `kill <pid>` is a normal quit: the setup state is saved and the installer stops.
+        signal(SIGTERM, SIG_IGN)
+        let src = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .global())
+        src.setEventHandler { AppDelegate.onMain { NSApp.terminate(nil) } }
+        src.resume(); sigSource = src
+    }
+    var sigSource: DispatchSourceSignal?
+    var watchdog: MainThreadWatchdog?
+
+    /// The state of this Mac is known: show the first page.
+    private func firstPage() {
 
         // A Mac with a connected agent goes to the panel. A Mac without one starts with the setup.
-        let snap = engine.detector.snapshot()
+        let snap = engine.state.snapshot
         log.write("app: agent on this Mac: installed=\(snap.agentInstalled) paired=\(snap.pairing.rawValue) launchAgent=\(snap.launchAgentInstalled) launchd=\(snap.launchd.rawValue)")
         let wantSetup = !snap.connected || testEnv["CVR_APP_START"] == "setup"
         if wantSetup { browser.showSetup() } else { browser.showPanel() }
@@ -63,42 +90,47 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         engine.refreshManifest()
         timers.append(Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in self?.refreshStatus() })
         // The network came back, or the Mac woke up: the app recovers without a click.
-        pathMonitor.pathUpdateHandler = { [weak self] p in
-            DispatchQueue.main.async {
-                guard let self else { return }
-                let now = p.status == .satisfied, was = self.online
-                self.online = now
-                if now && !was { self.log.write("app: the network is back"); self.browser.recover() }
-                self.writeTestState()
-            }
-        }
+        pathMonitor.pathUpdateHandler = { [weak self] p in let now = p.status == .satisfied; DispatchQueue.main.async { self?.networkChanged(now) } }
         pathMonitor.start(queue: DispatchQueue(label: "cvr.net"))
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
             self?.log.write("app: the Mac woke up"); self?.browser.recover(); self?.refreshStatus()
         }
         if canNotify { UNUserNotificationCenter.current().delegate = self }
         timers.append(Timer.scheduledTimer(withTimeInterval: 6 * 3600, repeats: true) { [weak self] _ in self?.engine.refreshManifest() })
+        applyState()
         refreshStatus()
         if env.isTestHome { testDriver = TestDriver(app: self) }
-
-        // `kill <pid>` is a normal quit: the setup state is saved and the installer stops.
-        signal(SIGTERM, SIG_IGN)
-        let src = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
-        src.setEventHandler { NSApp.terminate(nil) }
-        src.resume(); sigSource = src
     }
-    var sigSource: DispatchSourceSignal?
+
+    func networkChanged(_ now: Bool) {
+        let was = online
+        online = now
+        if now && !was { log.write("app: the network is back"); browser.recover() }
+        writeTestState()
+    }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool { browser.show(); return true }
 
     /// Quit stops only what the app itself runs (a setup step). The agent is a LaunchAgent of the user: it continues.
-    func applicationWillTerminate(_ n: Notification) {
-        engine.stop()
+    /// The engine stops on its own queue and the main thread does not wait for it. After 5 seconds the app quits in any case.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if quitting { return .terminateLater }
+        quitting = true
+        timers.forEach { $0.invalidate() }
         browser?.saveFrame()
-        log.write("app: quit (the agent is not stopped)")
-        log.flush()
+        var replied = false
+        let reply = { if !replied { replied = true; NSApp.reply(toApplicationShouldTerminate: true) } }
+        let log = self.log
+        engine.stop {
+            log.write("app: quit (the agent is not stopped)")
+            log.flush()
+            AppDelegate.onMain(reply)
+        }
+        DispatchQueue.global().asyncAfter(deadline: .now() + 5) { AppDelegate.onMain(reply) }
+        return .terminateLater
     }
+    private var quitting = false
 
     // ---------------------------------------------------------------- menu bar item
 
@@ -137,9 +169,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
 
     func menuWillOpen(_ menu: NSMenu) { refreshStatus() }
 
-    func refreshStatus() {
-        let snap = engine.detector.snapshot()
-        let st = engine.macStatus()
+    /// Reads this Mac again in the background. The menu, the Dock and the page change when the new state is ready.
+    func refreshStatus(then: (() -> Void)? = nil) {
+        readLogin()
+        if let then { engine.refresh { [weak self] in AppDelegate.onMain { self?.applyState(); then() } } } else { engine.refresh() }
+    }
+
+    /// Shows the state that is ready now. It only copies values.
+    func applyState() {
+        guard !quitting else { return }
+        let s = engine.state, snap = s.snapshot, st = s.status
         let changed = st != status
         status = st
         browser?.macInfo = (st.panelState, snap.agentId, st.updateWaits)
@@ -150,7 +189,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         secondLine?.title = st.secondLine ?? ""
         secondLine?.isHidden = st.secondLine == nil
         updateItem?.isHidden = !st.offersUpdate
-        loginItem?.state = loginEnabled ? .on : .off
+        loginItem?.state = loginOn ? .on : .off
         if changed { browser?.setupChanged() }      // the setup page shows the same state
         writeTestState()
     }
@@ -174,7 +213,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         // A reel job that the agent no longer runs, with the status "done": tell the user.
         let now = Dictionary(uniqueKeysWithValues: snap.jobs.filter { !$0.id.isEmpty }.map { ($0.id, $0.isReel) })
         for (id, reel) in watched where now[id] == nil && reel {
-            if engine.detector.jobStatus(id) == "done" { notifyReelReady(job: id) }
+            engine.jobStatus(id) { [weak self] st in
+                if st == "done" { AppDelegate.onMain { self?.notifyReelReady(job: id); self?.writeTestState() } }
+            }
         }
         watched = now
     }
@@ -225,23 +266,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
 
     // "Start at login" is the login item of macOS for this app (System Settings > General > Login Items).
     var loginMarker: URL { env.appDir.appendingPathComponent("login-item") }
-    var loginEnabled: Bool {
-        if env.isTestHome { return FileManager.default.fileExists(atPath: loginMarker.path) }
-        return SMAppService.mainApp.status == .enabled
+    // macOS answers through another program, so the app asks away from the main thread and keeps the last answer.
+    var loginOn = false
+    private let loginQueue = DispatchQueue(label: "cvr.login")
+    private var loginAsks = false
+    func readLogin() {
+        if env.isTestHome { loginOn = FileManager.default.fileExists(atPath: loginMarker.path); return }
+        if loginAsks { return }
+        loginAsks = true
+        loginQueue.async { [weak self] in
+            let on = SMAppService.mainApp.status == .enabled
+            AppDelegate.onMain { self?.loginAsks = false; self?.loginOn = on; self?.loginItem?.state = on ? .on : .off }
+        }
     }
     @objc func toggleLogin() {
-        let on = !loginEnabled
+        let on = !loginOn
         if env.isTestHome {
             // A test does not change the login items of the user.
             if on { try? FileManager.default.createDirectory(at: env.appDir, withIntermediateDirectories: true); FileManager.default.createFile(atPath: loginMarker.path, contents: nil) }
             else { try? FileManager.default.removeItem(at: loginMarker) }
         } else {
-            do { if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() } }
-            catch {
-                log.write("login item: \(error.localizedDescription)")
-                let a = NSAlert(); a.messageText = "macOS did not change the login item"
-                a.informativeText = "Open System Settings > General > Login Items, then add Create Viral Reels there."
-                a.runModal()
+            loginQueue.async { [weak self] in
+                do { if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() } }
+                catch {
+                    let why = error.localizedDescription
+                    AppDelegate.onMain {
+                        self?.log.write("login item: \(why)")
+                        let a = NSAlert(); a.messageText = "macOS did not change the login item"
+                        a.informativeText = "Open System Settings > General > Login Items, then add Create Viral Reels there."
+                        a.runModal()
+                    }
+                }
             }
         }
         refreshStatus()
@@ -302,7 +357,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
             "pid": ProcessInfo.processInfo.processIdentifier, "version": appVersion, "page": browser.page.rawValue,
             "url": browser.webView.url?.absoluteString ?? "", "title": browser.window.title,
             "menu": status.title, "menuItems": statusItem?.menu?.items.filter { !$0.isSeparatorItem && !$0.isHidden }.map { $0.title } ?? [],
-            "startAtLogin": loginEnabled, "downloads": browser.savedDownloads, "filePanels": browser.filePanels,
+            "startAtLogin": loginOn, "downloads": browser.savedDownloads, "filePanels": browser.filePanels,
             "externalOpens": browser.externalOpens, "refused": browser.refused, "userAgent": browser.webView.value(forKey: "userAgent") as? String ?? "",
             "mac": ["state": browser.macInfo.state, "agentId": browser.macInfo.agentId, "update": browser.macInfo.update] as [String: Any],
             "setup": engine.viewJSON(), "at": Date().timeIntervalSince1970,
@@ -361,7 +416,37 @@ final class TestDriver {
             case "setup": app.browser.showSetup()
             case "home": app.browser.showPanel()
             case "reload": app.browser.reload(nil)
-            case "menu": app.refreshStatus()
+            case "menu": app.refreshStatus { self.answer(["ok": true]) }; return
+            case "network":
+                // For 15 seconds: the network path changes one time in each run of launchctl (the file "launchctl-runs").
+                let mark = app.env.home.appendingPathComponent("launchctl-runs").path
+                Thread.detachNewThread {
+                    let end = Date().addingTimeInterval(15); var was = false
+                    while Date() < end {
+                        let runs = FileManager.default.fileExists(atPath: mark)
+                        if runs && !was { DispatchQueue.main.async { [weak self] in self?.app.networkChanged(true) } }
+                        was = runs; Thread.sleep(forTimeInterval: 0.01)
+                    }
+                }
+            case "openmenu":
+                // "real": the menu is on the screen for 0.4 seconds. Else only the main loop of an open menu runs, for 1.5 seconds.
+                if let m = app.statusItem.menu {
+                    let real = parts.count > 1
+                    AppDelegate.onMain {
+                        if real {
+                            let t = Timer(timeInterval: 0.4, repeats: false) { _ in m.cancelTracking() }
+                            RunLoop.main.add(t, forMode: .common)
+                            m.popUp(positioning: nil, at: NSPoint(x: 200, y: 200), in: nil)
+                        } else {
+                            self.app.menuWillOpen(m)
+                            let end = Date().addingTimeInterval(1.5)
+                            while Date() < end { RunLoop.main.run(mode: .eventTracking, before: Date().addingTimeInterval(0.05)) }
+                        }
+                    }
+                }
+            case "closewindow": app.browser.window.performClose(nil)
+            case "openwindow": app.browser.show(activate: false)
+            case "wake": NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.didWakeNotification, object: nil)
             case "makereel": app.browser.makeReel()
             case "settings": app.browser.openRoute("settings")
             case "recover": app.browser.recover()

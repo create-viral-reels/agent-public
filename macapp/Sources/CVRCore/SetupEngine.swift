@@ -3,6 +3,9 @@ import Foundation
 /// Does the setup steps. It uses the same installer as the Terminal command: it downloads the bundle that the server
 /// serves for /install.sh, unpacks it to the same folder and runs the same agent/setup.sh commands.
 /// It never starts a step by itself for a Mac that already has a connected agent.
+///
+/// Threads: `q` owns all values below and does the reads of this Mac (files, the database, launchctl). `io` unpacks the
+/// bundle. The main thread never waits for one of them: it copies `state`, and it gets a call when a new state is ready.
 public final class SetupEngine {
     public let env: AppEnvironment
     public let log: AppLog
@@ -11,6 +14,10 @@ public final class SetupEngine {
     public var onChange: (() -> Void)?
 
     private let q = DispatchQueue(label: "cvr.setup")
+    private let io = DispatchQueue(label: "cvr.setup.io")
+    private let box: StateBox<EngineState>
+    private let refreshWaits = StateBox(false)
+    private var tar: Process?            // the unpack that runs now (only on `q`)
     private var persisted: PersistedSetup
     private var interrupted: StepID?
     private var runtime: StepRuntime?
@@ -34,6 +41,9 @@ public final class SetupEngine {
         self.env = env; self.log = log
         detector = AgentDetector(env: env)
         persisted = PersistedSetup.load(env.stateFile)
+        // Nothing is read here: the first refresh() reads this Mac.
+        let v = SetupModel.compute(snapshot: AgentSnapshot(), signedIn: nil, persisted: persisted, runtime: nil, interrupted: persisted.running)
+        box = StateBox(EngineState(view: v, json: SetupEngine.json(v, env: env, signedIn: nil, email: "", busy: false, pairing: nil)))
         if let r = persisted.running { interrupted = r; persisted.running = nil; persisted.save(env.stateFile) }
     }
 
@@ -41,31 +51,45 @@ public final class SetupEngine {
 
     public func setAuth(_ ok: Bool?, email: String = "") { q.async { if self.signedIn != ok || self.userEmail != email { self.signedIn = ok; self.userEmail = email; self.changed() } } }
 
-    public func view() -> SetupView { q.sync { computeView() } }
-    private func computeView() -> SetupView {
-        SetupModel.compute(snapshot: detector.snapshot(), signedIn: signedIn, persisted: persisted, runtime: runtime, interrupted: interrupted)
+    /// The last state that is ready. It is only a copy, so the main thread can ask at any time.
+    public var state: EngineState { box.get() }
+    public func view() -> SetupView { state.view }
+    public var isBusy: Bool { state.busy }
+
+    private func computeView(_ s: AgentSnapshot? = nil) -> SetupView {
+        SetupModel.compute(snapshot: s ?? detector.snapshot(), signedIn: signedIn, persisted: persisted, runtime: runtime, interrupted: interrupted)
     }
 
-    public var currentManifest: Manifest? { q.sync { manifest } }
-    public var isBusy: Bool { q.sync { runtime != nil } }
+    /// Reads this Mac again, away from the caller. `done` runs on the queue of the engine when `state` is new.
+    /// Without `done`, a refresh that already waits is enough.
+    public func refresh(_ done: (() -> Void)? = nil) {
+        if done == nil, refreshWaits.swap(true) { return }
+        q.async { if done == nil { self.refreshWaits.set(false) }; self.publish(); if let done { done() } else { self.onRefresh?() } }
+    }
+    /// Called after a refresh without `done`, on the queue of the engine.
+    public var onRefresh: (() -> Void)?
+
+    /// Makes the new state from ONE read of this Mac, so all its parts agree.
+    private func publish() {
+        dispatchPrecondition(condition: .onQueue(q))
+        let s = detector.snapshot(), v = computeView(s)
+        let st = AgentDetector.status(s, serverBundleVersion: manifest?.bundleVersion, setupRuns: runtime != nil)
+        let offer = runtime == nil && !updateDismissed && !env.isLiveHook && st.offersUpdate
+        var o = SetupEngine.json(v, env: env, signedIn: signedIn, email: userEmail, busy: runtime != nil, pairing: pairing, update: offer)
+        // An update that stopped: the tools of the Mac still work, so the step is "Done". The update message says why.
+        o["updateError"] = persisted.errors[StepID.tools.rawValue] as Any? ?? NSNull()
+        o["mac"] = ["state": st.key, "title": st.title, "second": st.secondLine ?? ""]
+        box.set(EngineState(snapshot: s, status: st, view: v, json: o, manifest: manifest, busy: runtime != nil))
+    }
+
+    /// The status of one job, from the database of the agent. `done` runs on the queue of the engine.
+    public func jobStatus(_ id: String, _ done: @escaping (String?) -> Void) { q.async { done(self.detector.jobStatus(id)) } }
+
+    /// For the unit tests: waits until all work that was asked before is done. Not for the main thread of the app.
+    func settle() { q.sync { publish() } }
 
     /// The state that the setup page shows, as JSON-ready values.
-    public func viewJSON() -> [String: Any] {
-        q.sync {
-            var o = SetupEngine.json(computeView(), env: env, signedIn: signedIn, email: userEmail, busy: runtime != nil, pairing: pairing, update: updateOffered())
-            // An update that stopped: the tools of the Mac still work, so the step is "Done". The update message says why.
-            o["updateError"] = persisted.errors[StepID.tools.rawValue] as Any? ?? NSNull()
-            let m = macStatusNow()
-            o["mac"] = ["state": m.key, "title": m.title, "second": m.secondLine ?? ""]
-            return o
-        }
-    }
-
-    /// The state of this Mac: the menu bar item, the Dock, the setup page and the panel all use this value.
-    public func macStatus() -> MacStatus { q.sync { macStatusNow() } }
-    private func macStatusNow() -> MacStatus {
-        AgentDetector.status(detector.snapshot(), serverBundleVersion: manifest?.bundleVersion, setupRuns: runtime != nil)
-    }
+    public func viewJSON() -> [String: Any] { state.json }
 
     /// One read of the version that the server has now (for --self-check, which has no window and no engine).
     public static func serverBundleVersion(_ env: AppEnvironment, timeout: TimeInterval = 6) -> String? {
@@ -81,10 +105,6 @@ public final class SetupEngine {
     // The update question of the setup page: the server has a newer agent than this Mac ("Needs update").
     // "Later" hides it until the user opens the setup again from the panel or from the menu.
     private var updateDismissed = false
-    private func updateOffered() -> Bool {
-        runtime == nil && !updateDismissed && !env.isLiveHook
-            && AgentDetector.status(detector.snapshot(), serverBundleVersion: manifest?.bundleVersion).offersUpdate
-    }
     public func offerUpdate() { q.async { if self.updateDismissed { self.updateDismissed = false; self.changed() } } }
     public func dismissUpdate() { q.async { self.updateDismissed = true; self.changed() } }
 
@@ -105,7 +125,7 @@ public final class SetupEngine {
         return o
     }
 
-    private func changed() { onChange?() }
+    private func changed() { publish(); onChange?() }
     private func save() { persisted.save(env.stateFile) }
 
     // ---------------------------------------------------------------- actions
@@ -145,13 +165,16 @@ public final class SetupEngine {
     private var updating = false
 
     /// Stops the step that runs (the app quits). The step continues at the next start.
-    public func stop() {
-        q.sync {
-            stopping = true
-            keepProgress(force: true)
-            ticker?.cancel(); ticker = nil
-            downloader?.cancel()
-            runner?.terminate()
+    /// `done` runs on a queue of the engine when the state is on disk and no unpack is in the middle.
+    public func stop(_ done: @escaping () -> Void) {
+        q.async {
+            self.stopping = true
+            self.keepProgress(force: true)
+            self.ticker?.cancel(); self.ticker = nil
+            self.downloader?.cancel()
+            self.runner?.terminate()
+            if let t = self.tar, t.isRunning { t.terminate() }
+            self.io.async { done() }
         }
     }
 
@@ -360,24 +383,34 @@ public final class SetupEngine {
                     self.end(step, error: e.message)
                 case .success(let file):
                     self.runtime?.bytesDone = nil; self.runtime?.bytesTotal = nil; self.runtime?.totalIsExact = false
-                    if let err = self.unpack(file, sha: m.bundleSHA256) { self.end(step, error: err) } else { self.nextPhase() }
+                    // The unpack takes some seconds. The state of this Mac continues to change in that time.
+                    let p = Process(); self.tar = p
+                    self.io.async {
+                        let err = self.unpack(file, sha: m.bundleSHA256, with: p)
+                        self.q.async {
+                            self.tar = nil
+                            guard self.runtime?.step == step else { return }
+                            if let err { self.end(step, error: err) } else if self.stopping { self.end(step, error: nil) } else { self.nextPhase() }
+                        }
+                    }
                 }
             }
         })
     }
 
     /// The same as install.sh: unpack to "<dest>.new", check it, then replace the folder.
-    private func unpack(_ file: URL, sha: String) -> String? {
+    private func unpack(_ file: URL, sha: String, with p: Process) -> String? {
         let fm = FileManager.default
         let dest = env.setupDir, new = URL(fileURLWithPath: dest.path + ".new")
         try? fm.removeItem(at: new)
         do { try fm.createDirectory(at: new, withIntermediateDirectories: true) } catch { return "The folder for the installer could not be made." }
-        let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/tar")
         p.arguments = ["-xzf", file.path, "-C", new.path]
-        p.standardOutput = Pipe(); p.standardError = Pipe()
-        do { try p.run() } catch { return "The installer could not be unpacked." }
-        p.waitUntilExit()
+        p.standardOutput = FileHandle.nullDevice; p.standardError = FileHandle.nullDevice
+        guard let ended = try? p.start() else { return "The installer could not be unpacked." }
+        ended.wait()
+        // The app quits: the archive is complete and stays, so the next start only unpacks it.
+        if p.terminationReason == .uncaughtSignal { try? fm.removeItem(at: new); return "The unpack stopped." }
         guard p.terminationStatus == 0,
               fm.fileExists(atPath: new.appendingPathComponent("agent/setup.sh").path),
               fm.fileExists(atPath: new.appendingPathComponent("engine/cli.mjs").path) else {
