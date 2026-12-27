@@ -17,6 +17,7 @@ export const JOB_SLOT = {
   reel_transcode: 'login',       // the small copy of an old reel, ffmpeg only (the light slot): lib/jobs/reel_transcode.mjs
   reel_strip: 'login',           // the frame strip of an old reel, ffmpeg only (reel edit): lib/jobs/reel_strip.mjs
   voice_preview: 'login',        // Voicebox voice samples for the voice list: lib/jobs/voice_preview.mjs
+  narration: 'login',            // the voice of a campaign reel, before its render: lib/jobs/narration.mjs
 };
 export const ALLOWED_PLATFORMS = ['darwin-arm64', 'darwin-x64'];
 

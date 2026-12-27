@@ -256,6 +256,7 @@ export async function run(ctx) {
   const d = ctx.data || {};
   // a CVR Studio template: Claude builds the scenes from the template, the CVR Studio engine renders (studio_render.mjs)
   if (d.preview !== true && studioRender.isStudioStyle(P, d.style, d.customStyle)) return studioRender.run(ctx);
+  if (d.narration) throw new JobError('invalid_request', 'This template makes its own voice, so it cannot use the voice that you heard. Pick another template.', { retryable: false });
   if (!isExecutable(P.cvrReel)) throw new JobError('unavailable', 'The reel engine is not installed on this Mac.');
   if (d.preview === true) return runPreview(ctx);
   const scriptFile = path.join(dir, 'script.txt');
@@ -341,6 +342,7 @@ export async function finish(ctx, meta) {
   await ctx.upload([...files, ...extra]);
   await ctx.complete({ durationSec: m.durationSec, sizeBytes: m.sizeBytes, ...(m.previewBytes ? { previewBytes: m.previewBytes } : {}),
     width: m.width, height: m.height, ...(m.check ? { check: m.check } : {}), ...(m.presenceCheck ? { presenceCheck: m.presenceCheck } : {}),
+    ...(m.narration ? { narration: m.narration } : {}),   // a campaign reel: the hashes of the voice that the user heard
     ...(m.voice ? { voice: m.voice } : {}),   // the voice cost and the draft voice (studio_render.voiceSummary)
     ...(m.quality ? { quality: m.quality } : {}), ...(m.post ? { post: m.post } : {}), ...(m.cutsOff === true ? { cutsOff: true } : {}), ...(m.voiceCheck ? { voiceCheck: m.voiceCheck } : {}),
     ...(m.strip && extra.some((f) => f.kind === 'strip') ? { strip: m.strip } : {}), ...(m.edit ? { edit: m.edit } : {}) });

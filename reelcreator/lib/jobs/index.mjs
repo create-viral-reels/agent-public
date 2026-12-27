@@ -22,6 +22,7 @@ import * as templateCreate from './template_create.mjs';
 import * as reelTranscode from './reel_transcode.mjs';
 import * as reelStrip from './reel_strip.mjs';
 import * as voicePreview from './voice_preview.mjs';
+import * as narration from './narration.mjs';
 import * as facePrepare from './face_prepare.mjs';
 import { dropCache, sweepCache } from './face_common.mjs';
 
@@ -42,6 +43,7 @@ export const HANDLERS = {
   reel_strip: { run: reelStrip.run, resume: reelStrip.resume },   // the frame strip of an old reel (ffmpeg; reel edit)
   face_prepare: { run: facePrepare.run, resume: facePrepare.resume },   // a face video: words, face track, cuts (its reel is a `render`)
   voice_preview: { run: voicePreview.run },   // Voicebox voice samples (a restart makes them again: they are short)
+  narration: { run: narration.run, resume: narration.resume },   // the voice of a campaign reel, before its render
 };
 
 export const MAX_LOG_LINES = 2000;   // per job run (contract §4.4)
@@ -55,12 +57,13 @@ class Canceled extends Error {}
 
 // The inputs that make a reel (server jobs/handlers/render.py LEASE_KEYS): equal keys = the same reel.
 const REEL_KEYS = ['style', 'scriptText', 'lang', 'lenSec', 'voiceId', 'music', 'draft', 'title', 'theme', 'overrides', 'characters',
+  'narration', 'notes',   // a campaign reel: another voice is another reel
   'edit',   // a reel edit (reel_edit.mjs) is never the same reel as its source
   'face', 'restyle', 'correct'];   // a face reel, "Change style", "Correct it": another request is another reel
 // signed addresses are new in each lease of the same reel: they do not count
 const noLinks = (v) => (Array.isArray(v) ? v.map(noLinks)
   : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).filter(([k]) => k !== 'url').map(([k, x]) => [k, noLinks(x)])) : v);
-const NEW_KEYS = new Set(['face', 'restyle', 'correct']);
+const NEW_KEYS = new Set(['narration', 'face', 'restyle', 'correct']);
 const stable = (v) => (Array.isArray(v) ? v.map(stable)
   : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, stable(v[k])])) : v);
 export function reelKey(data) {
@@ -507,6 +510,7 @@ export class Runner {
       if (r.error && r.error.type === 'upload_failed' && r.updated_at > now - keep && !faceIdOf(r.type, r.data)) continue;   // a face video: 24 h at most
       this.removeWorkDir(r.id, r.work_dir);
     }
+    narration.sweepNarrations(this.P, now);
     if (this.P.faceCache) sweepCache(this.P, this.t.faceCacheTtlMs ?? 24 * 3600_000, new Set([...this.active.values()].map((e) => faceIdOf(e.type, e.data)).filter(Boolean)), now);
   }
 

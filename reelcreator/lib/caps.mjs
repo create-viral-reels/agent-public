@@ -121,7 +121,8 @@ export async function collectCaps(P) {
     faceVideo: await faceVideoInfo(P),   // lib/jobs/face_prepare.mjs, face_render.mjs, restyle.mjs
     styles: eng.styles,
     // the voices of this Mac: Voicebox (lib/voicebox.mjs; installed by setup.sh, its server started for a voice job)
-    voice: { voicebox: await voiceboxInfo(P) },
+    // narration: the job that makes the voice before the render, and a render that uses it (lib/jobs/narration.mjs)
+    voice: { narration: eng.installed && fs.existsSync(path.join(P.engineDir, 'studio', 'tools', 'voice.mjs')), voicebox: await voiceboxInfo(P) },
     slots: { render: SLOTS.render, claude: SLOTS.claude },
   };
 }
