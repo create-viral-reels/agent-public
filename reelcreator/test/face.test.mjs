@@ -413,12 +413,15 @@ test('Claude for a face reel: only the scenes, post.json and three commands; the
   assert.deepEqual(allowed, ['Read', 'Glob', 'Grep', 'Edit(//tmp/none-ws/videos/reel/scenes/**)', 'Edit(//tmp/none-ws/videos/reel/post.json)', 'Edit(//tmp/none-ws/videos/reel/project.css)', 'Bash(node studio/tools/studio.mjs stills:*)', 'Bash(node studio/tools/studio.mjs face check:*)', 'Bash(node studio/tools/studio.mjs icons:*)']);
   assert.match(guardText(spec), /videos\/reel\/scenes\//); assert.doesNotMatch(guardText(spec), /blender/);
   const p = facePrompt({ style: 'aurora-glass', lang: 'en' }, { shots: 6, notes: 'be calm' });
+  const named = facePrompt({ style: 'aurora-glass', lang: 'en', brand: { handle: 'mycreator' } }, { shots: 6 });
+  assert.match(named, /name of the creator is mycreator\./); assert.doesNotMatch(named, /@/);
   for (const re of [/Do not round them/, /project\.css/, /"mood"/, /Do not add a fact/, /words in the mouth/, /each 1\.5 s/, /Do not import, move or hide the face clip/, /sound effect on the main moments/, /post\.json/, /be calm/]) assert.match(p, re);
 });
 
 test('lease checks, post.json and the quiet log', (t) => {
   assert.equal(cleanFace(null), null); assert.throws(() => cleanFace({ faceVideoId: 'x' }), /faceVideoId/); assert.throws(() => cleanPrepare({ faceVideoId: FID }), /video is missing/);
   const d = fs.mkdtempSync(path.join(os.tmpdir(), 'rc-post-')); t.after(() => fs.rmSync(d, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(d, 'post.json'), '{"caption":"By @mycreator. (@two) a@b.in"}'); assert.equal(readPost(d).caption, 'By mycreator. (two) a@b.in'); fs.rmSync(path.join(d, 'post.json'));
   assert.equal(readPost(d), null); fs.writeFileSync(path.join(d, 'post.json'), '{"caption":5,"hashtags":["#a b",3]}'); assert.deepEqual(readPost(d), { caption: '', hashtags: ['ab'] });
   const out = [], log = quietLog((k, x) => out.push(`${k} ${x}`), '/ws');
   log('claude', 'the speaker says secret'); log('tool', 'Edit {"file_path":"/ws/videos/reel/scenes/index.js","new_string":"secret"}'); log('tool', 'Bash {"command":"node studio/tools/studio.mjs stills videos/reel 1"}'); log('warn', 'Edit failed: secret'); log('tool', 'Grep: secret'); log('info', 'Claude started');

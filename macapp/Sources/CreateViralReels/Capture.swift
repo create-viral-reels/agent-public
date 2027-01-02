@@ -18,11 +18,19 @@ final class CaptureRun: NSObject, WKScriptMessageHandler {
     struct Fail: Error { let text: String }
 
     /// The states of the setup page that a test can ask for by name.
-    static func fixture(_ name: String, env: AppEnvironment) -> [String: Any]? {
+    /// "hi." before the name: the same state in Hindi.
+    static func fixture(_ full: String, env: AppEnvironment) -> [String: Any]? {
+        let name = full.hasPrefix("hi.") ? String(full.dropFirst(3)) : full
+        var disk: [String: Double]? = nil, removed = false
         var s = AgentSnapshot(), p = PersistedSetup(), rt: StepRuntime? = nil
         var signedIn: Bool? = true, pairing: (code: String, url: String)? = nil
         func paired() { s.agentInstalled = true; s.pairing = .paired; s.agentName = "Studio Mac" }
         func tools() { paired(); s.toolsInstalled = true; s.launchAgentInstalled = true; p.toolsCompleted = true }
+        func link() { p.linked = true; p.claude = "needed"; signedIn = false }
+        func stop(_ id: StepID, _ k: StopKind, _ text: String = "This part stopped. Try again.") {
+            p.errors[id.rawValue] = text; p.kinds = [id.rawValue: k.rawValue]
+            if id == .tools { var g = SavedProgress(); g.fraction = 0.6; p.progress = ["tools": g] }
+        }
         switch name {
         case "new": signedIn = false
         case "signedin": break
@@ -37,10 +45,30 @@ final class CaptureRun: NSObject, WKScriptMessageHandler {
         case "voice": tools()
         case "connected": tools(); p.toolsCompleted = false; s.voiceInstalled = true; signedIn = nil
         case "done": tools(); p.voiceSkipped = true
+        // after a link from the phone: one screen for each state
+        case "l-connect": link(); var r = StepRuntime(step: .connect); r.fraction = 0.37; r.label = "The reel maker"; r.bytesDone = 88_000_000; r.bytesTotal = InstallSizes.bundle; r.etaSeconds = 95; rt = r
+        case "l-tools": link(); paired(); var r = StepRuntime(step: .tools); r.fraction = 0.42; r.label = "Picture tools"; r.sizeLeft = 330_000_000; r.etaSeconds = 260; rt = r
+        case "l-voice": link(); tools(); var r = StepRuntime(step: .voice); r.fraction = 0.39; r.label = "Free voice"; r.bytesDone = 252_000_000; r.bytesTotal = InstallSizes.voiceArm64; r.etaSeconds = 400; rt = r
+        case "l-disk": link(); paired(); stop(.tools, .disk); disk = ["free": 5.0, "need": 8.0]
+        case "l-diskvoice": link(); tools(); stop(.voice, .disk); disk = ["free": 1.9, "need": 2.7]
+        case "l-net": link(); paired(); stop(.tools, .net)
+        case "l-stopped": link(); paired(); stop(.tools, .stopped)
+        case "l-bad": link(); paired(); stop(.tools, .other)
+        case "l-claude": link(); tools(); s.voiceInstalled = true
+        case "l-claudebad": link(); tools(); s.voiceInstalled = true; stop(.claude, .claudeSignin, "The Claude sign-in did not finish. Try again.")
+        case "l-browser", "l-ask": link(); tools(); s.voiceInstalled = true; var r = StepRuntime(step: .claude); r.label = name == "l-ask" ? "Asking Claude one time" : "Waiting"; rt = r
+        case "l-ready": link(); tools(); s.voiceInstalled = true; p.claude = "ok"
+        case "l-readynovoice": link(); tools(); p.claude = "ok"; stop(.voice, .other)
+        case "l-used": p.claude = "needed"; signedIn = false; stop(.connect, .link)
+        case "out": tools(); s.voiceInstalled = true; s.claudeSignedIn = false; s.claudeAt = 1
+        case "removed": tools(); s.revoked = true; removed = true
         default: return nil
         }
         let v = SetupModel.compute(snapshot: s, signedIn: signedIn, persisted: p, runtime: rt, interrupted: nil)
-        return SetupEngine.json(v, env: env, signedIn: signedIn, email: signedIn == true ? "you@example.com" : "", busy: rt != nil, pairing: pairing)
+        var o = SetupEngine.json(v, env: env, signedIn: signedIn, email: signedIn == true ? "you@example.com" : "", busy: rt != nil, pairing: pairing, linked: p.linked == true)
+        if let r = rt, var l = o["steps"] as? [[String: Any]], let i = l.firstIndex(where: { $0["id"] as? String == r.step.rawValue }) { l[i]["run"] = SetupEngine.runJSON(r); o["steps"] = l }
+        o["disk"] = disk as Any? ?? NSNull(); o["removed"] = removed; o["lang"] = full == name ? "en" : "hi"
+        return o
     }
 
     @MainActor func js(_ body: String, _ args: [String: Any] = [:]) async throws -> Any? {

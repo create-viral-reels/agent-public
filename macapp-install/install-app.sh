@@ -3,10 +3,13 @@
 #
 #   curl -fsSL __CVR_SERVER__/install-app.sh | bash
 #
+# With a link from the phone the line has a one-time code: … | CVR_LINK_CODE=<code> bash. The script leaves the code in the
+# folder of the app (link-code, mode 600). The app then connects this Mac with no sign-in, and deletes the file.
+#
 # The same command installs the app the first time and updates it later. It puts "Create Viral Reels.app" in
 # /Applications (or ~/Applications when /Applications is not writable), with no sudo, and opens it.
 #
-# It touches ONLY the app bundle in the Applications folder and its own temporary folder. It never reads or
+# It touches ONLY the app bundle in the Applications folder, its own temporary folder and that one file. It never reads or
 # changes the Mac agent: ~/Library/Application Support/CreateViralReels, ~/Library/LaunchAgents, the Keychain
 # and ~/Library/Logs stay as they are, so the connection to the server survives an update.
 #
@@ -225,8 +228,24 @@ main() {
   open_app
 }
 
+# save_link: the code of the install line, for the app. Never printed. A code of a wrong form is not kept.
+save_link() {
+  local code="${CVR_LINK_CODE:-}" dir="$HOME/Library/Application Support/CreateViralReelsApp"
+  unset CVR_LINK_CODE
+  [ -n "$code" ] || return 0
+  case "$code" in rc_ml_*) ;; *) warn "the code in the line is not complete. Copy the line again."; return 0 ;; esac
+  case "${code#rc_ml_}" in *[!A-Za-z0-9]*) warn "the code in the line is not complete. Copy the line again."; return 0 ;; esac
+  [ "${#code}" -eq 38 ] || { warn "the code in the line is not complete. Copy the line again."; return 0; }
+  if ( umask 077; mkdir -p "$dir" && rm -f "$dir/link-code" && printf '%s\n' "$code" > "$dir/link-code" ) 2>/dev/null; then
+    ok "the app connects this Mac with your link"
+  else
+    warn "the link could not be saved for the app. Sign in in the app to connect this Mac."
+  fi
+}
+
 # Open the app (or start it again after an update). Asks nothing.
 open_app() {
+  save_link
   if [ -n "${CVR_APP_NO_OPEN:-}" ]; then info "not opened (CVR_APP_NO_OPEN)"; printf '\nDone.\n'; return 0; fi
   if "$open_cmd" "$dest" </dev/null >/dev/null 2>&1; then
     if [ "$was_running" = 1 ]; then ok "the app started again"; else ok "the app is open"; fi

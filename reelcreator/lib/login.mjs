@@ -22,14 +22,14 @@ export function wrapperPassesBrowser(P) {
   try { return /BROWSER/.test(fs.readFileSync(P.cvrClaude, 'utf8')); } catch { return false; }
 }
 
-/** [cmd, args, env] for `auth login --claudeai` with no way to open a browser on this Mac. */
-export function loginCommand(P) {
+/** [cmd, args, env] for `auth login --claudeai`. The usual browser 'true' opens nothing on this Mac (claude-ready.mjs gives a real one). */
+export function loginCommand(P, browser = 'true') {
   if (isExecutable(P.cvrClaude) && wrapperPassesBrowser(P)) {
-    return { cmd: P.cvrClaude, args: ['auth', 'login', '--claudeai'], env: wrapperEnv({ BROWSER: 'true' }), mode: 'wrapper' };
+    return { cmd: P.cvrClaude, args: ['auth', 'login', '--claudeai'], env: wrapperEnv({ BROWSER: browser }), mode: 'wrapper' };
   }
   if (!isExecutable(P.claudeBin)) throw new JobError('unavailable', 'The isolated Claude Code CLI is not installed on this Mac.');
   const shims = ensureNoOpenShims(P.shimDir);
-  const env = isolatedEnv(P, { BROWSER: 'true' });
+  const env = isolatedEnv(P, { BROWSER: browser });
   env.PATH = `${shims}:${env.PATH}`;
   return { cmd: P.claudeBin, args: ['auth', 'login', '--claudeai'], env, mode: 'direct' };
 }
@@ -44,7 +44,7 @@ export function extractUrl(out) {
 }
 
 export class LoginSession {
-  constructor(P, t) { this.P = P; this.t = t; this.child = null; this.buf = ''; this.waiters = []; this.closed = false; }
+  constructor(P, t, { browser } = {}) { this.P = P; this.t = t; this.browser = browser; this.child = null; this.buf = ''; this.waiters = []; this.closed = false; }
 
   _wait(test, ms) {
     return new Promise((resolve) => {
@@ -67,7 +67,7 @@ export class LoginSession {
   /** Start the CLI and return the sign-in URL. */
   async start({ onSpawn } = {}) {
     if (!isExecutable(SCRIPT)) throw new JobError('unavailable', '/usr/bin/script is missing on this Mac.');
-    const { cmd, args, env, mode } = loginCommand(this.P);
+    const { cmd, args, env, mode } = loginCommand(this.P, this.browser);
     this.mode = mode;
     this.child = spawn('/bin/sh', ['-c', `cat | exec ${SCRIPT} -q /dev/null "$@"`, 'sh', cmd, ...args], {
       cwd: this.P.workspace && fs.existsSync(this.P.workspace) ? this.P.workspace : undefined,

@@ -8,11 +8,19 @@ public enum DownloadError: Error, Equatable {
     case canceled
     case file(String)
 
+    var kind: StopKind {
+        switch self {
+        case .network: return .stopped
+        case .http(let c): return c >= 500 ? .stopped : .other
+        default: return .other
+        }
+    }
+
     public var message: String {
         switch self {
-        case .http(let c): return c == 404 ? "The server does not have this download (HTTP 404)." : "The server answered with an error (HTTP \(c))."
+        case .http(let c): return c == 404 ? "The server does not have this download now. Try again later." : "The server has a problem now. Wait a minute, then try again."
         case .network(let m): return "The download stopped: \(m)"
-        case .checksum: return "The download is damaged (the checksum does not match). Try again: it starts from zero."
+        case .checksum: return "The download is damaged. Try again: it starts from zero."
         case .canceled: return "The download was stopped."
         case .file(let m): return "The file could not be written: \(m)"
         }

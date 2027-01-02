@@ -943,11 +943,28 @@ rc_pair() {
   local args=(pair --server "$server")
   [ -z "$name" ] || args+=(--name "$name")
   [ "${CVR_PAIR_NO_OPEN:-0}" != "1" ] || args+=(--no-open)
-  step "Pair this Mac (approve the code in the web app)"
-  "$BIN/reelcreator" "${args[@]}" || die "pairing did not finish"
+  if [ -n "${CVR_LINK_CODE:-}" ]; then
+    # The install line of a link has a one-time code: no approval is necessary. The code goes on stdin and never to a log.
+    local rc=0
+    step "Connect this Mac with your link"
+    printf '%s' "$CVR_LINK_CODE" | "$BIN/reelcreator" "${args[@]}" --link-stdin || rc=$?
+    [ "$rc" != 3 ] || die "The link does not work now. Make a new link on your phone."
+    [ "$rc" = 0 ] || die "pairing did not finish"
+  else
+    step "Pair this Mac (approve the code in the web app)"
+    "$BIN/reelcreator" "${args[@]}" || die "pairing did not finish"
+  fi
   pinfo="$(rc_paired_info)"; id="${pinfo%%	*}"
   [ -n "$id" ] || die "pairing did not store an agent id in $RC_DB"
   ok "paired (agent $id)"
+}
+
+# claude-ready: the last step of the setup in the Mac app. It signs in to Claude in the browser when necessary, then asks
+# Claude one time, so that "ready" is true.
+cmd_claude_ready() {
+  [ -x "$BIN/reelcreator" ] && [ -x "$BIN/cvr-claude" ] || die "the isolated runtime is not installed; run: $0 install"
+  step "Claude on this Mac"
+  exec "$BIN/reelcreator" claude-ready
 }
 
 # connect: pair first, with the smallest download (Node and the agent code). The agent is not started here, because
@@ -1474,6 +1491,7 @@ main() {
     serve-uninstall) cmd_serve_uninstall ;;
     uninstall) cmd_uninstall "$@" ;;
     connect)   cmd_connect "$@" ;;
+    claude-ready) cmd_claude_ready ;;
     reelcreator-install)   cmd_reelcreator_install "$@" ;;
     reelcreator-uninstall) preflight; cmd_reelcreator_uninstall ;;
     reelcreator) cmd_reelcreator "$@" ;;
@@ -1484,7 +1502,7 @@ main() {
     pair)        cmd_reelcreator pair "$@" ;;
     library-dir) cmd_library_dir "$@" ;;
     ""|-h|--help|help) sed -n '2,42p' "$0" | sed 's/^# \{0,1\}//' ;;
-    *) die "unknown command: $cmd (install|connect|status|claude|reel|serve|serve-install|serve-uninstall|uninstall|reelcreator-install|reelcreator-uninstall|reelcreator|pair|library-dir|hyperframes-install|voicebox-install|whisper-install|hf)" ;;
+    *) die "unknown command: $cmd (install|connect|status|claude|claude-ready|reel|serve|serve-install|serve-uninstall|uninstall|reelcreator-install|reelcreator-uninstall|reelcreator|pair|library-dir|hyperframes-install|voicebox-install|whisper-install|hf)" ;;
   esac
 }
 

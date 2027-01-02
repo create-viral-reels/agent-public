@@ -453,7 +453,7 @@ export function studioPrompt(a, { voiced, blender = false, styleRel = null, kit 
       ? `There is a voice-over: videos/${NAME}/build/word_index.txt is your timeline. Cue every beat on its word ('w:N', '"word"').`
       : `There is no voice-over: time every beat in seconds and set "duration" in videos/${NAME}/reel.json to about ${a.lenSec} seconds. There are no word captions, and the script's words do not show on screen in place of captions: the template's own on-screen text (its headlines, labels and text blocks, short and in the template's look) carries the message. Music and sound effects stay on.`,
     `Language: ${a.lang === 'hinglish' ? 'Hinglish (Hindi in Roman letters)' : a.lang === 'hi' ? 'Hindi' : 'English (India)'}. Length: about ${a.lenSec} s.`,
-    a.brand && a.brand.handle ? `End card: show the handle @${a.brand.handle}${a.brand.cta ? ` and the call to action "${a.brand.cta}"` : ''}.` : '',
+    a.brand && a.brand.handle ? `End card: show the name ${a.brand.handle}, with no "at" sign before it${a.brand.cta ? ` and the call to action "${a.brand.cta}"` : ''}.` : '',
     a.title ? `Title of the reel: ${a.title}.` : '',
     '',
     ...shots,

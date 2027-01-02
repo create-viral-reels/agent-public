@@ -23,12 +23,13 @@ export function apiUrl(serverUrl, p) {
 }
 
 async function readError(res) {
-  let type = 'http_' + res.status, message = res.statusText || '';
+  let type = 'http_' + res.status, message = res.statusText || '', reason = '';
   try {
     const j = await res.json();
     if (j && j.error) { type = j.error.type || type; message = j.error.message || message; }
+    if (j && typeof j.reason === 'string') reason = j.reason.slice(0, 40);
   } catch { /* not JSON */ }
-  return { type, message: String(message).slice(0, 300) };
+  return { type, message: String(message).slice(0, 300), reason };
 }
 
 /** Unauthenticated POST used only by pairing. */
@@ -41,8 +42,8 @@ export async function postPlain(serverUrl, p, body, { fetchImpl = fetch, timeout
     });
   } catch (e) { throw new NetworkError(e.message); }
   if (!res.ok) {
-    const { type, message } = await readError(res);
-    throw new HttpError(res.status, type, message, { retryable: res.status >= 500 || res.status === 429 });
+    const { type, message, reason } = await readError(res);
+    throw Object.assign(new HttpError(res.status, type, message, { retryable: res.status >= 500 || res.status === 429 }), { reason });
   }
   return res.json();
 }

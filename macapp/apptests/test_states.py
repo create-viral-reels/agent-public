@@ -37,7 +37,7 @@ try:
     MAC = "return JSON.parse(document.getElementById('mac').textContent)"
     bad = []; n = 0
     # The setup page is the page that shows. The words for the panel are in the state file ("mac").
-    app.native('setup'); app.wait(lambda s: s['page'] == 'setup', 10, 'the setup page')
+    app.native('setup'); app.wait(lambda s: s['page'] == 'setup', 10, 'the setup page'); app.wait_js("return !!document.querySelector('h1')", 10, 'the setup page is drawn')
     for paired, running, contact, job, update in itertools.product([True, False], repeat=5):
         c = sqlite3.connect(db_of(home)); c.execute("DELETE FROM settings WHERE key IN ('agent_id','last_poll_at')"); c.execute('DELETE FROM jobs')
         if paired: c.execute("INSERT INTO settings VALUES ('agent_id',?)", (AID,))
@@ -53,7 +53,7 @@ try:
         dock = {'percent': 30} if first.startswith('Working') else None
         told = {'state': 'setup' if not paired else 'update' if first == 'Needs update' else 'ready', 'agentId': AID if paired else '', 'update': bool(update and paired)}
         app.native('menu'); s = app.state()
-        got = (s['menu'], s['menuItems'][1] == 'Needs update', 'Update the agent on this Mac…' in s['menuItems'], s['dock'], s['mac'], s['setup']['mac']['title'], s['setup']['update'])
+        got = (s['menu'], s['menuItems'][1] == 'Needs update', 'Update this Mac…' in s['menuItems'], s['dock'], s['mac'], s['setup']['mac']['title'], s['setup']['update'])
         want = (first, second, offer, dock, told, first, offer)
         n += 1
         if got != want: bad.append((dict(paired=paired, running=running, contact=contact, job=job, update=update), got, want))

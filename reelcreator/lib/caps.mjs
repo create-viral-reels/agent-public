@@ -96,6 +96,11 @@ export async function faceVideoInfo(P) {
   } catch { return none; }
 }
 
+/** The words of a voice note (note_text): ffmpeg and the whisper-cli program on this Mac. */
+export function noteTextInfo(P) {
+  return { installed: isExecutable(P.ffmpeg) && isExecutable(P.whisperBin), v: 1, model: 'whisper large-v3-turbo-q5_0' };
+}
+
 /** Static-ish facts; claude status and jobs are added by the caller. */
 export async function collectCaps(P) {
   const eng = engineInfo(P);
@@ -122,7 +127,7 @@ export async function collectCaps(P) {
     styles: eng.styles,
     // the voices of this Mac: Voicebox (lib/voicebox.mjs; installed by setup.sh, its server started for a voice job)
     // narration: the job that makes the voice before the render, and a render that uses it (lib/jobs/narration.mjs)
-    voice: { narration: eng.installed && fs.existsSync(path.join(P.engineDir, 'studio', 'tools', 'voice.mjs')), voicebox: await voiceboxInfo(P) },
+    voice: { narration: eng.installed && fs.existsSync(path.join(P.engineDir, 'studio', 'tools', 'voice.mjs')), voicebox: await voiceboxInfo(P), noteText: noteTextInfo(P) },
     slots: { render: SLOTS.render, claude: SLOTS.claude },
   };
 }

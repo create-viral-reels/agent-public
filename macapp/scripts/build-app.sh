@@ -25,7 +25,8 @@ DIST="$HERE/dist"
 # CVR_APP_VARIANT=test: the app for the automatic tests, in dist/test/. It is a debug build of this Mac's CPU type, and
 # only a debug build has the test hooks (a test home, a stub server). It is never packaged and never released.
 VARIANT="${CVR_APP_VARIANT:-release}"
-case "$VARIANT" in release) ;; test) DIST="$HERE/dist/test" ;; *) echo "build-app: CVR_APP_VARIANT must be release or test" >&2; exit 1 ;; esac
+# It has its own bundle id: macOS then keeps its settings, web data and permissions apart from the installed app.
+case "$VARIANT" in release) ;; test) DIST="$HERE/dist/test"; BUNDLE_ID="$BUNDLE_ID.test" ;; *) echo "build-app: CVR_APP_VARIANT must be release or test" >&2; exit 1 ;; esac
 APP="$DIST/$NAME.app"
 
 say() { printf '==> %s\n' "$*"; }

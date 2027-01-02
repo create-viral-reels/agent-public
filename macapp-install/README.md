@@ -8,6 +8,15 @@ curl -fsSL https://<server>/install-app.sh | bash
 
 The same command installs the app the first time and updates it later.
 
+A link from the phone (the page `#/mac/<code>`) gives the line with a one-time code. The code works one time, for 30 minutes:
+
+```bash
+curl -fsSL https://<server>/install-app.sh | CVR_LINK_CODE=<code> bash
+```
+
+The script writes the code to `~/Library/Application Support/CreateViralReelsApp/link-code` (mode 600). The app reads it,
+connects the Mac with no sign-in, and deletes the file. An older app ignores the file: the user signs in, as before.
+
 | File | What it does |
 |---|---|
 | `install-app.sh` | The script behind the command. The release step fills in its values. |

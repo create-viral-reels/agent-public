@@ -105,6 +105,11 @@ export async function startFakeServer(opts = {}) {
     if (sub === '/pair/start') {
       const deviceCode = crypto.randomBytes(32).toString('base64url');
       const userCode = 'WDJB-MJHT';
+      if (body.linkCode && st.linkCodes) {   // a server with links: the code works one time
+        if (!st.linkCodes.delete(body.linkCode)) return json(res, 404, { error: { type: 'not_found', message: 'This link does not work now.' }, reason: 'mac_link' });
+        st.pairings.set(deviceCode, { publicKey: body.publicKey, name: body.name, hostname: body.hostname, status: 'approved' });
+        return json(res, 200, { deviceCode, linked: true, interval: 1, expiresIn: 600 });
+      }
       st.pairings.set(deviceCode, { publicKey: body.publicKey, name: body.name, hostname: body.hostname, status: st.autoApprove ? 'approved' : 'pending' });
       return json(res, 200, { deviceCode, userCode, verifyUrl: `${base}/#/agents/pair?code=${userCode}`, interval: 1, expiresIn: 600 });
     }

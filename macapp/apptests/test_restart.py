@@ -40,11 +40,11 @@ try:
     n = len(shown); flag('stub-fail-install')
     app.launch()
     until(lambda t: t['status'] == 'running', 20, 'the step continues')
-    until(lambda t: 'ffmpeg again' in t['detail'], 20, 'the text about the second download')
-    e = failed('the download of ffmpeg stops')['error']
+    until(lambda t: 'video tools again' in t['detail'], 20, 'the text about the second download')
+    e = failed('the first download stops')['error']
     check('R7', 'after the restart each percent is the saved one or higher', len(shown) > n and min(r[0] for r in shown[n:]) >= kept, str([r[0] for r in shown[n:]]))
-    check('R7', 'a part that loads again says so: "Downloading ffmpeg again"', any(r[3].startswith('Downloading ffmpeg again') for r in shown[n:]) and not any('Node runtime again' in r[3] or 'reel engine again' in r[3] for r in shown), str(shown[n:]))
-    T1 = 'The download of “ffmpeg” stopped. Check your internet connection, then try again.'
+    check('R7', 'a part that loads again says so: "Downloading video tools again"', any(r[3].startswith('Downloading video tools again') for r in shown[n:]) and not any('first tools again' in r[3] or 'reel maker again' in r[3] for r in shown), str(shown[n:]))
+    T1 = 'The download of “Video tools” stopped. Check your internet connection, then try again.'
     check('R8', 'a lost download: the message names the part and says what to do', e == T1, e)
     app.wait_js("return document.querySelectorAll('.errline').length===1", 6, 'the message')
     check('R8', 'a lost download: the page shows this one message and one "Try again"', one_message(T1))
@@ -53,7 +53,7 @@ try:
     app.click('start', 'tools')
     until(lambda t: t['status'] == 'running', 10, 'the step runs again')
     e = failed('npm stops')['error']
-    T2 = 'The installation of “Claude Code” stopped (code 126). Check your internet connection, then try again.'
+    T2 = 'The download of “Claude” stopped. Check your internet connection, then try again.'
     check('R8', 'a network loss in npm: the message names the part and says what to do', e == T2, e)
     app.wait_js("return document.querySelectorAll('.errline').length===1", 6, 'the message')
     check('R8', 'a network loss in npm: the page shows this one message and one "Try again"', one_message(T2))

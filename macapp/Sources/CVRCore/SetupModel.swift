@@ -1,6 +1,6 @@
 import Foundation
 
-public enum StepID: String, CaseIterable, Codable { case signin, tools, connect, voice, ready }
+public enum StepID: String, CaseIterable, Codable { case signin, tools, connect, voice, claude, ready }
 public enum StepStatus: String, Codable { case pending, running, done, failed, skipped }
 
 /// How far a step came that did not finish: it stopped, it failed, or the app closed. It goes away when the step is done.
@@ -21,6 +21,10 @@ public struct PersistedSetup: Codable, Equatable {
     public var voiceSkipped = false
     public var finishedOnce = false            // the user saw "Ready"
     public var progress: [String: SavedProgress]? = nil   // StepID -> its progress. Optional: a file of app 1.0.0 does not have it
+    public var linked: Bool? = nil             // a link from the phone started this setup: no sign-in, and the steps follow by themselves
+    public var claude: String? = nil           // "needed", then "ok" after Claude answered. nil: an app before 1.0.6 did this setup
+    public var claudeAt: Double? = nil         // when Claude answered (ms). A look of the agent before that time is old
+    public var kinds: [String: String]? = nil  // StepID -> StopKind of the last error
     public init() {}
 
     public static func load(_ url: URL) -> PersistedSetup {
@@ -42,6 +46,7 @@ public struct StepRuntime: Equatable {
     public var step: StepID
     public var fraction: Double = 0
     public var activity: String = ""
+    public var label: String = ""          // the part that runs now, without "again" (the page translates it)
     public var etaSeconds: Int? = nil
     public var bytesDone: Int64? = nil
     public var bytesTotal: Int64? = nil
@@ -61,6 +66,7 @@ public struct StepView: Equatable {
     public var optional: Bool
     public var enabled: Bool           // the user can start it (or try it again) now
     public var interrupted: Bool       // it ran when the app closed
+    public var kind: String? = nil     // StopKind of `error`
 }
 
 public struct SetupView: Equatable {
@@ -69,15 +75,16 @@ public struct SetupView: Equatable {
     public var next: StepID?           // the step that "Continue" starts
     public var complete: Bool
     public var existingAgent: Bool     // an agent was on this Mac before the app did any step
+    public var claudeOut = false       // Claude was signed in, and now it is not
 }
 
 public enum SetupModel {
-    public static let order: [StepID] = [.signin, .connect, .tools, .voice, .ready]
+    public static let order: [StepID] = [.signin, .connect, .tools, .voice, .claude, .ready]
     public static let titles: [StepID: String] = [
-        .signin: "Sign in", .connect: "Connect this Mac", .tools: "Download the render tools",
-        .voice: "Add the free voice (optional)", .ready: "Ready",
+        .signin: "Sign in", .connect: "Connect this Mac", .tools: "Get the tools",
+        .voice: "Add the free voice (optional)", .claude: "Sign in to Claude", .ready: "Ready",
     ]
-    static let weights: [StepID: Double] = [.signin: 5, .connect: 20, .tools: 55, .voice: 20]
+    static let weights: [StepID: Double] = [.signin: 5, .connect: 20, .tools: 55, .voice: 20, .claude: 5]
 
     /// A pure function: the same inputs give the same screen.
     public static func compute(snapshot s: AgentSnapshot, signedIn: Bool?, persisted p: PersistedSetup,
@@ -92,46 +99,60 @@ public enum SetupModel {
             let intr = status != .running && status != .done && interrupted == id
             if intr && status == .pending { det = "This step stopped when the app closed. It continues from where it stopped." }
             return StepView(id: id, title: titles[id]!, status: status, percent: pct, detail: det, error: err, size: size,
-                            optional: optional, enabled: enabled && status != .running && status != .done, interrupted: intr)
+                            optional: optional, enabled: enabled && status != .running && status != .done, interrupted: intr, kind: err == nil ? nil : p.kinds?[id.rawValue])
         }
         let busy = runtime != nil
         let connectDone = s.paired
         let toolsDone = s.toolsInstalled && s.connected          // the LaunchAgent is the last thing that the tools step makes
         let existing = s.connected && !p.toolsCompleted           // an agent that the app did not install
 
+        // With a link from the phone the user does not sign in here. A Mac that an older app connected has no Claude step.
+        let linked = p.linked == true, auth = linked || signedIn == true
+        // Signed out later: the agent says it, and its look is newer than the last answer of Claude.
+        let claudeOut = s.connected && p.claude != "needed" && s.claudeSignedIn == false && s.claudeAt > (p.claudeAt ?? 0)
+        let showClaude = p.claude != nil || !s.paired || claudeOut
+
         let signin = view(.signin, signedIn == true ? .done : .pending,
                           detail: signedIn == true ? "You are signed in." : signedIn == nil ? "The app cannot reach the server now." : "Sign in to your Create Viral Reels account.",
                           enabled: signedIn != true)
-        var connectDetail = "The Mac shows a code. You approve it in the panel."
+        var connectDetail = linked ? "Your link connects this Mac. You do not sign in here." : "The Mac shows a code. You approve it in the panel."
         if connectDone { connectDetail = "This Mac is connected" + (s.agentName.map { " as “\($0)”." } ?? ".") }
-        else if signedIn != true { connectDetail = "First sign in." }
+        else if !auth { connectDetail = "First sign in." }
         let connect = view(.connect, connectDone ? .done : .pending, detail: connectDetail,
                            size: "About \(InstallSizes.text(InstallSizes.connectDownload)) to download",
-                           enabled: !busy && signedIn == true)
+                           enabled: !busy && auth)
         let tools = view(.tools, toolsDone ? .done : .pending,
-                         detail: toolsDone ? "The render tools are on this Mac." : connectDone ? "ffmpeg, headless Chromium, Claude Code and the libraries of the reel engine. They go into one folder in your Library." : "First connect this Mac.",
+                         detail: toolsDone ? "The tools are on this Mac." : connectDone ? "This Mac makes your reels with these tools. They go into one folder." : "First connect this Mac.",
                          size: "About \(InstallSizes.text(InstallSizes.toolsDownload)) to download, about \(InstallSizes.text(InstallSizes.toolsOnDisk)) on disk",
                          enabled: !busy && connectDone)
         let voiceStatus: StepStatus = s.voiceInstalled ? .done : p.voiceSkipped ? .skipped : .pending
         let voice = view(.voice, voiceStatus,
                          detail: s.voiceInstalled ? "The free voice is on this Mac." : p.voiceSkipped ? "Not installed. You can add it later." : "A free voice that runs on this Mac, without an account. A voice model downloads at its first use (350 MB to 3.1 GB).",
                          size: "About \(InstallSizes.text(InstallSizes.voice)) to download", optional: true, enabled: !busy && toolsDone)
-        let voiceSettled = voice.status == .done || voice.status == .skipped
-        let complete = signin.status == .done && tools.status == .done && connect.status == .done && voiceSettled
-        let ready = view(.ready, complete ? .done : .pending, detail: complete ? "This Mac makes your reels. You can close this window: the agent continues to run." : "")
+        // After a link the free voice comes by itself. When it fails, the other voices work, so the setup goes on.
+        // A download that the app tries again by itself is not at its end.
+        let voiceSettled = voice.status == .done || voice.status == .skipped || (linked && voice.status == .failed && !(voice.kind.flatMap(StopKind.init)?.retries ?? false))
+        let claudeOK = p.claude == "ok" && !claudeOut
+        let claude = view(.claude, claudeOK ? .done : .pending,
+                          detail: claudeOK ? "Claude answers on this Mac." : claudeOut ? "This Mac is not signed in to Claude now. Your reels wait. Sign in again." : "Claude writes your reels. You need your own Claude account with the Pro or Max plan. The sign-in opens in your browser.",
+                          enabled: !busy && toolsDone)
+        let claudeDone = !showClaude || claude.status == .done
+        let complete = (linked || signin.status == .done) && claudeDone && tools.status == .done && connect.status == .done && voiceSettled
+        let ready = view(.ready, complete ? .done : .pending, detail: complete ? "This Mac makes your reels. You can close this window. The work continues." : "")
 
-        var steps = [signin, connect, tools, voice, ready]
+        var steps = [signin, connect, tools, voice, claude, ready].filter { !($0.id == .signin && linked) && !($0.id == .claude && !showClaude) }
         var next: StepID? = nil
         if !busy {
-            if connect.status != .done { next = signedIn == true ? .connect : .signin }
+            if connect.status != .done { next = auth ? .connect : .signin }
             else if tools.status != .done { next = .tools }
             else if !voiceSettled { next = .voice }
-            else if signin.status != .done { next = .signin }   // all is on this Mac, but the user is signed out
+            else if !claudeDone { next = .claude }
+            else if signin.status != .done && !linked { next = .signin }   // all is on this Mac, but the user is signed out
         }
         if existing { for i in steps.indices where steps[i].id == .tools || steps[i].id == .connect { steps[i].enabled = false } }
         var sum = 0.0, total = 0.0
         for st in steps { if let w = weights[st.id] { total += w; sum += w * Double(st.percent) / 100 } }
-        return SetupView(steps: steps, overallPercent: Int((sum / total * 100).rounded(.down)), next: next, complete: complete, existingAgent: existing)
+        return SetupView(steps: steps, overallPercent: Int((sum / total * 100).rounded(.down)), next: next, complete: complete, existingAgent: existing, claudeOut: claudeOut)
     }
 
     public static func runtimeText(_ r: StepRuntime) -> String {
@@ -141,6 +162,14 @@ public enum SetupModel {
         else if let l = r.sizeLeft { parts.append("about \(InstallSizes.text(l)) left") }
         if let e = r.etaSeconds { parts.append(etaText(e)) }
         return parts.joined(separator: " · ")
+    }
+
+    /// The part of all downloads that is on this Mac (0…100), for the one bar after a link. The Claude sign-in is not a download.
+    public static func downloadPercent(_ v: SetupView) -> Int {
+        let mb: [StepID: Double] = [.connect: Double(InstallSizes.connectDownload), .tools: Double(InstallSizes.toolsDownload), .voice: Double(InstallSizes.voice)]
+        var sum = 0.0, total = 0.0
+        for st in v.steps { if let w = mb[st.id] { total += w; sum += w * Double(st.percent) / 100 } }
+        return total > 0 ? Int((sum / total * 100).rounded(.down)) : 0
     }
 
     public static func etaText(_ s: Int) -> String {

@@ -18,6 +18,7 @@ export const JOB_SLOT = {
   reel_strip: 'login',           // the frame strip of an old reel, ffmpeg only (reel edit): lib/jobs/reel_strip.mjs
   voice_preview: 'login',        // Voicebox voice samples for the voice list: lib/jobs/voice_preview.mjs
   narration: 'login',            // the voice of a campaign reel, before its render: lib/jobs/narration.mjs
+  note_text: 'login',            // the words of a voice note, on this Mac: lib/jobs/note_text.mjs
 };
 export const ALLOWED_PLATFORMS = ['darwin-arm64', 'darwin-x64'];
 
@@ -49,6 +50,7 @@ export function paths(env = process.env) {
     claudeHome: path.join(root, 'claude-home'),
     stateDir,
     dbFile: path.join(stateDir, 'reelcreator.db'),
+    claudeMark: path.join(stateDir, 'claude-changed'),          // claude-ready.mjs writes it: the agent reads the sign-in again
     jobsDir: path.join(stateDir, 'jobs'),
     faceCache: path.join(stateDir, 'face-cache'),               // clips of face videos, 24 h (lib/jobs/face_common.mjs)
     shimDir: path.join(stateDir, 'shims'),

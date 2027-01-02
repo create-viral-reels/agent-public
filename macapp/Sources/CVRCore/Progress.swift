@@ -49,7 +49,7 @@ public struct Milestone {
     }
     /// The text for a part that the installer loads a second time.
     public static func againText(_ label: String) -> String {
-        let l = label == "Node runtime" ? label : label.prefix(1).lowercased() + label.dropFirst()
+        let l = label.prefix(1).lowercased() + label.dropFirst()
         return "Downloading \(l) again"
     }
 }
@@ -114,6 +114,21 @@ public struct InstallTracker {
     }
 }
 
+/// Why a step stopped. The page shows one screen for each, and after a link the app tries `retries` again by itself.
+public enum StopKind: String {
+    case link        // the link was used, or it is too old
+    case net         // this Mac does not reach the server
+    case stopped     // a download stopped, the server answers
+    case disk        // not enough free space
+    case claudeSignin, claudeLimit, claudeQuiet
+    case other
+    public var retries: Bool { [.net, .stopped, .disk].contains(self) }
+    static func claude(_ text: String) -> StopKind {
+        if text.contains("at its limit") { return .claudeLimit }
+        return text.contains("did not answer") ? .claudeQuiet : .claudeSignin
+    }
+}
+
 /// Download sizes, measured on 2026-12-24 with HEAD requests (bytes). The app shows them before a download starts.
 public enum InstallSizes {
     public static let bundle: Int64 = 186_514_270          // the agent and the engine, from the server
@@ -127,6 +142,10 @@ public enum InstallSizes {
     public static let toolsOnDisk: Int64 = 1_900_000_000
     /// The download of the tools step: about 1 GB that the installer gets (its own estimate).
     public static let toolsDownload: Int64 = 1_000_000_000
+    /// Free space that the whole setup and one reel need. The pages of the panel say the same number.
+    public static let freeSpace: Int64 = 8_000_000_000
+    /// Free space that the free voice needs (VOICEBOX_MB in setup.sh).
+    public static let voiceSpace: Int64 = 2_700_000_000
     /// The download of the connect step: the bundle and Node.
     public static let connectDownload: Int64 = bundle + node
 
@@ -146,32 +165,45 @@ public enum InstallSizes {
 public enum InstallPlans {
     /// `setup.sh install`
     public static var tools: [Milestone] { [
-        Milestone("Node runtime", 50, start: ["^downloading Node"], done: ["^node v"], partBytes: InstallSizes.node),
-        Milestone("ffmpeg", 29, start: ["^downloading ffmpeg "], partBytes: InstallSizes.ffmpeg),
-        Milestone("ffprobe", 29, start: ["^downloading ffprobe "], done: ["^ffmpeg "], partBytes: InstallSizes.ffprobe),
-        Milestone("Claude Code", 70, start: ["^npm install -g"], done: ["^claude [0-9]"]),
-        Milestone("Reel engine", 10, start: ["^Reel engine"], done: ["^engine v"]),
-        Milestone("Engine libraries", 20, start: ["\\(engine\\)$"], done: ["^engine node_modules"]),
-        Milestone("Template libraries", 20, start: ["\\(studio\\)$"], done: ["^studio node_modules"]),
-        Milestone("Headless Chromium", 95, start: ["^playwright-core install"], done: ["^Chromium headless shell"], fromZero: true),
-        Milestone("Motion renderer", 120, start: ["\\(second renderer\\)$", "lockfile-pinned\\)$"], done: ["node_modules up to date$", "installed from package-lock\\.json$"]),
-        Milestone("Motion renderer browser", 95, start: ["browser ensure"], done: ["^chrome-headless-shell"], fromZero: true),
-        Milestone("Speech-to-text", 4, start: ["^whisper-cli \\(", "^downloading whisper-cli"], done: ["^whisper-cli"], partBytes: InstallSizes.whisper),
+        Milestone("First tools", 50, start: ["^downloading Node"], done: ["^node v"], partBytes: InstallSizes.node),
+        Milestone("Video tools", 29, start: ["^downloading ffmpeg "], partBytes: InstallSizes.ffmpeg),
+        Milestone("Video tools, part 2", 29, start: ["^downloading ffprobe "], done: ["^ffmpeg "], partBytes: InstallSizes.ffprobe),
+        Milestone("Claude", 70, start: ["^npm install -g"], done: ["^claude [0-9]"]),
+        Milestone("Reel maker", 10, start: ["^Reel engine"], done: ["^engine v"]),
+        Milestone("Reel maker, part 2", 20, start: ["\\(engine\\)$"], done: ["^engine node_modules"]),
+        Milestone("Templates", 20, start: ["\\(studio\\)$"], done: ["^studio node_modules"]),
+        Milestone("Picture tools", 95, start: ["^playwright-core install"], done: ["^Chromium headless shell"], fromZero: true),
+        Milestone("Motion tools", 120, start: ["\\(second renderer\\)$", "lockfile-pinned\\)$"], done: ["node_modules up to date$", "installed from package-lock\\.json$"]),
+        Milestone("Motion tools, part 2", 95, start: ["browser ensure"], done: ["^chrome-headless-shell"], fromZero: true),
+        Milestone("Speech tools", 4, start: ["^whisper-cli \\(", "^downloading whisper-cli"], done: ["^whisper-cli"], partBytes: InstallSizes.whisper),
         Milestone("Finishing", 2, start: ["^Next steps"], done: ["^Done\\."]),
     ] }
 
     /// `setup.sh connect --server …`: Node, the agent code, then the pairing code.
     public static var connect: [Milestone] { [
-        Milestone("Node runtime", 50, start: ["^downloading Node"], done: ["^node v"], partBytes: InstallSizes.node),
-        Milestone("Agent", 2, done: ["^reelcreator v", "^wrapper "]),
+        Milestone("First tools", 50, start: ["^downloading Node"], done: ["^node v"], partBytes: InstallSizes.node),
+        Milestone("Your Mac and your account", 2, done: ["^reelcreator v", "^wrapper "]),
         Milestone("Waiting for your approval", 7, start: ["^Pair this Mac"], done: ["^paired \\(agent", "^already paired"]),
+    ] }
+
+    /// The same with the code of a link: no approval.
+    public static var connectLink: [Milestone] { [
+        connect[0], connect[1],
+        Milestone("Connecting", 7, start: ["^Connect this Mac with your link"], done: ["^paired \\(agent", "^already paired"]),
+    ] }
+
+    /// `setup.sh claude-ready`: the sign-in in the browser when it is necessary, then one real question to Claude.
+    public static var claude: [Milestone] { [
+        Milestone("Opening your browser", 1, start: ["^Claude on this Mac"]),
+        Milestone("Waiting for you: tap Allow in your browser", 4, start: ["^waiting for your Claude sign-in"], done: ["^signed in to Claude"]),
+        Milestone("Asking Claude one time", 5, start: ["^asking Claude"], done: ["^Claude answers"]),
     ] }
 
     /// `setup.sh reelcreator-install --server …` for a Mac that is paired: it starts the agent.
     public static var startAgent: [Milestone] { [
-        Milestone("Agent", 2, start: ["^reelcreator -> "], done: ["^reelcreator v"]),
-        Milestone("Render tools check", 3, start: ["\\(second renderer\\)$"], done: ["^whisper-cli", "^Voicebox "]),
-        Milestone("Starting the agent", 2, start: ["^already paired"], done: ["^LaunchAgent "]),
+        Milestone("Last parts", 2, start: ["^reelcreator -> "], done: ["^reelcreator v"]),
+        Milestone("Check of the tools", 3, start: ["\\(second renderer\\)$"], done: ["^whisper-cli", "^Voicebox "]),
+        Milestone("Start", 2, start: ["^already paired"], done: ["^LaunchAgent "]),
     ] }
 
     /// `setup.sh voicebox-install`

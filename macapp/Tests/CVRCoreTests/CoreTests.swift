@@ -91,7 +91,7 @@ func installedHome(paired: Bool = true, lastPollAgo: TimeInterval = 5) -> AppEnv
     @Test func aPartFileMovesTheBarInsideOneDownload() {
         var t = InstallTracker(InstallPlans.tools)
         t.feed(.info("downloading Node v22.24.0 (arm64)"))
-        #expect(t.activity == "Node runtime")
+        #expect(t.activity == "First tools")
         let a = t.fraction(partBytes: 0), b = t.fraction(partBytes: InstallSizes.node / 2), c = t.fraction(partBytes: InstallSizes.node * 3)
         #expect(a == 0 && b > a && c > b)
         #expect(abs(c - 50.0 / InstallPlans.tools.reduce(0) { $0 + $1.weight }) < 1e-9)   // never more than the whole milestone
@@ -100,7 +100,7 @@ func installedHome(paired: Bool = true, lastPollAgo: TimeInterval = 5) -> AppEnv
     @Test func anInstallThatIsAlreadyThereIsFast() {
         var t = InstallTracker(InstallPlans.tools)
         for l in ["node v22.24.0 (already installed)", "ffmpeg 9.1 (already installed)", "claude 2.1.349 (already installed, npm prefix)"] { t.feed(.ok(l)) }
-        #expect(t.activity == "Reel engine")
+        #expect(t.activity == "Reel maker")
     }
 
     @Test func connectPlanWaitsAtThePairing() {
@@ -115,7 +115,7 @@ func installedHome(paired: Bool = true, lastPollAgo: TimeInterval = 5) -> AppEnv
         #expect(before < 1 && t.fraction() == 1)
         var a = InstallTracker(InstallPlans.startAgent)
         for l in ["reelcreator v0.1.0 copied to /x", "whisper-cli 1.8.3 (already installed)", "already paired with https://h.example (agent 1234)"] { a.feed(.ok(l)) }
-        #expect(a.activity == "Starting the agent")
+        #expect(a.activity == "Start")
         a.feed(.ok("LaunchAgent com.createviralreels.reelcreator running (starts at login, restarts after a crash)"))
         #expect(a.fraction() == 1)
     }
@@ -407,9 +407,9 @@ func installedHome(paired: Bool = true, lastPollAgo: TimeInterval = 5) -> AppEnv
 @Suite struct SetupModelTests {
     func step(_ v: SetupView, _ id: StepID) -> StepView { v.steps.first { $0.id == id }! }
 
-    @Test func theFiveStepsInTheOrderOfTheGoal() {
+    @Test func theStepsInTheOrderOfTheGoal() {
         let v = SetupModel.compute(snapshot: AgentSnapshot(), signedIn: false, persisted: PersistedSetup(), runtime: nil, interrupted: nil)
-        #expect(v.steps.map { $0.title } == ["Sign in", "Connect this Mac", "Download the render tools", "Add the free voice (optional)", "Ready"])
+        #expect(v.steps.map { $0.title } == ["Sign in", "Connect this Mac", "Get the tools", "Add the free voice (optional)", "Sign in to Claude", "Ready"])
         #expect(v.next == .signin && !v.complete && v.overallPercent == 0 && !v.existingAgent)
         #expect(!step(v, .connect).enabled && !step(v, .tools).enabled && !step(v, .voice).enabled)
         #expect(step(v, .tools).size!.contains("GB") && step(v, .connect).size!.contains("MB") && step(v, .voice).size!.contains("MB"))
@@ -436,6 +436,32 @@ func installedHome(paired: Bool = true, lastPollAgo: TimeInterval = 5) -> AppEnv
         #expect(v.complete && step(v, .voice).status == .done && step(v, .ready).status == .done)
     }
 
+    @Test func aLinkNeedsNoSignInAndClaudeIsTheLastStep() {
+        var s = AgentSnapshot(); var p = PersistedSetup(); p.linked = true; p.claude = "needed"
+        func now() -> SetupView { SetupModel.compute(snapshot: s, signedIn: false, persisted: p, runtime: nil, interrupted: nil) }
+        #expect(now().steps.map { $0.id } == [.connect, .tools, .voice, .claude, .ready] && now().next == .connect && step(now(), .connect).enabled)
+        s.agentInstalled = true; s.pairing = .paired; #expect(now().next == .tools)
+        s.toolsInstalled = true; s.launchAgentInstalled = true; p.toolsCompleted = true; #expect(now().next == .voice)
+        p.errors["voice"] = "x"                                             // no free voice: the other voices work
+        #expect(now().next == .claude && !now().complete && step(now(), .claude).enabled && step(now(), .ready).status == .pending)
+        p.errors["voice"] = nil; s.voiceInstalled = true; #expect(now().next == .claude && !now().complete && now().overallPercent == 95)
+        p.claude = "ok"; #expect(now().complete && now().next == nil && now().overallPercent == 100)
+        p.linked = nil                                                      // the usual way: Claude is the last step too
+        p.claude = "needed"; let v = SetupModel.compute(snapshot: s, signedIn: true, persisted: p, runtime: nil, interrupted: nil)
+        #expect(v.next == .claude && !v.complete && v.steps.first!.id == .signin)
+    }
+
+    @Test func theCodeOfALinkIsGoodForThirtyMinutes() throws {
+        let f = tempHome().appendingPathComponent("link-code"), c = "rc_ml_" + String(repeating: "Ab12", count: 8), fm = FileManager.default
+        #expect(LinkCode.read(f) == nil)
+        try (c + "\n").write(to: f, atomically: true, encoding: .utf8)
+        #expect(LinkCode.read(f) == c && fm.fileExists(atPath: f.path))
+        #expect(LinkCode.read(f, now: Date().addingTimeInterval(1801)) == nil && !fm.fileExists(atPath: f.path))
+        try "rc_ml_$(x)".write(to: f, atomically: true, encoding: .utf8)
+        #expect(LinkCode.read(f) == nil && !fm.fileExists(atPath: f.path))
+        #expect(SetupEngine.scrub("a \(c) b") == "a rc_ml_… b")
+    }
+
     @Test func toolsThatAreOnlyHalfInstalledAreNotDone() {
         var s = AgentSnapshot(); s.agentInstalled = true; s.pairing = .paired; s.toolsInstalled = true   // no LaunchAgent: the install did not finish
         let v = SetupModel.compute(snapshot: s, signedIn: true, persisted: PersistedSetup(), runtime: nil, interrupted: .tools)
@@ -453,7 +479,7 @@ func installedHome(paired: Bool = true, lastPollAgo: TimeInterval = 5) -> AppEnv
 
     @Test func aStoppedStepKeepsItsPercent() throws {
         var s = AgentSnapshot(); s.agentInstalled = true; s.pairing = .paired
-        var p = PersistedSetup(); var g = SavedProgress(); g.fraction = 0.335; g.started = ["ffmpeg"]; p.progress = ["tools": g]; p.errors["tools"] = "x"
+        var p = PersistedSetup(); var g = SavedProgress(); g.fraction = 0.335; g.started = ["Video tools"]; p.progress = ["tools": g]; p.errors["tools"] = "x"
         let v = SetupModel.compute(snapshot: s, signedIn: true, persisted: p, runtime: nil, interrupted: nil)
         #expect(step(v, .tools).status == .failed && step(v, .tools).percent == 33 && v.overallPercent == 43)
         let f = tempHome().appendingPathComponent("setup.json"); p.save(f)
@@ -462,13 +488,13 @@ func installedHome(paired: Bool = true, lastPollAgo: TimeInterval = 5) -> AppEnv
         try #"{"v":1,"running":"tools","errors":{},"toolsCompleted":false,"voiceSkipped":true,"finishedOnce":false}"#.write(to: f, atomically: true, encoding: .utf8)
         let old = PersistedSetup.load(f)
         #expect(old.running == .tools && old.voiceSkipped && old.progress == nil)
-        #expect(Milestone.againText("ffmpeg") == "Downloading ffmpeg again" && Milestone.againText("Headless Chromium") == "Downloading headless Chromium again")
+        #expect(Milestone.againText("Video tools") == "Downloading video tools again")
     }
 
     @Test func aStoppedDownloadNamesItsPartAndSaysWhatToDo() {
         #expect(SetupEngine.failText(fail: "download failed: https://x/ffmpeg.zip", warn: nil, activity: "ffmpeg", code: 1) == "The download of “ffmpeg” stopped. Check your internet connection, then try again.")
-        #expect(SetupEngine.failText(fail: nil, warn: nil, activity: "Claude Code", code: 126) == "The installation of “Claude Code” stopped (code 126). Check your internet connection, then try again.")
-        #expect(SetupEngine.failText(fail: "the pairing code expired", warn: "x", activity: "Agent", code: 1) == "the pairing code expired")
+        #expect(SetupEngine.failText(fail: nil, warn: nil, activity: "Claude Code", code: 126) == "The download of “Claude Code” stopped. Check your internet connection, then try again.")
+        #expect(SetupEngine.failText(fail: "the pairing code expired", warn: "x", activity: "Agent", code: 1) == "The code is too old now. Try again.")
     }
 
     @Test func aSignedOutUserHasOneOpenStepAndTheSetupIsNotComplete() {
@@ -502,6 +528,19 @@ func installedHome(paired: Bool = true, lastPollAgo: TimeInterval = 5) -> AppEnv
         var p = PersistedSetup(); p.errors["connect"] = "The download stopped: timeout"
         let v = SetupModel.compute(snapshot: AgentSnapshot(), signedIn: true, persisted: p, runtime: nil, interrupted: nil)
         #expect(step(v, .connect).status == .failed && step(v, .connect).error == "The download stopped: timeout" && step(v, .connect).enabled && v.next == .connect)
+    }
+
+    /// setup.json as app 1.0.4 and 1.0.5 write it, on a Mac that works. 1.0.6 shows no new step and starts nothing.
+    @Test func anUpdateFromAnOlderAppAsksNothing() throws {
+        let env = installedHome(); defer { try? FileManager.default.removeItem(at: env.home) }
+        touch(env.agentRoot.appendingPathComponent("runtime/voicebox/Voicebox.app/Contents/MacOS/voicebox-server"))
+        for t in ["{\"errors\":{},\"finishedOnce\":true,\"progress\":{},\"toolsCompleted\":true,\"v\":1,\"voiceSkipped\":false}", "{\"errors\":{},\"finishedOnce\":true,\"toolsCompleted\":false,\"v\":1,\"voiceSkipped\":false}"] {
+            touch(env.stateFile, t)
+            let e = SetupEngine(env: env, log: AppLog(env.logFile)); e.setAuth(true); e.resumeIfInterrupted(); e.takeLink(); e.settle(); e.settle()
+            let v = e.view()
+            #expect(v.complete && !v.claudeOut && v.next == nil && !e.isBusy && !v.steps.contains { $0.id == .claude })
+            #expect(try String(contentsOf: env.stateFile, encoding: .utf8) == t)
+        }
     }
 
     @Test func theStateSurvivesAQuit() {
@@ -614,5 +653,137 @@ func installedHome(paired: Bool = true, lastPollAgo: TimeInterval = 5) -> AppEnv
         var inner = LaunchdState.running
         #expect(cache.get { inner = cache.get { .notRunning }; return .running } == .running)      // on 1.0.3 this line never ends
         #expect(inner == .unknown)
+    }
+}
+
+// ---------------------------------------------------------------- the whole setup after a link, with the stand-in of setup.sh
+
+@Suite(.serialized) struct LinkSetupTests {
+    let code = "rc_ml_" + String(repeating: "Ab12", count: 8)
+
+    /// A test home with the stand-in installer, and a server that gives its manifest.
+    func start(_ flags: [String] = []) throws -> (AppEnvironment, SetupEngine, Process) {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent("cvr-apptest-\(UUID().uuidString)"), www = home.appendingPathComponent("www/install"), fm = FileManager.default
+        try fm.createDirectory(at: www, withIntermediateDirectories: true)
+        let sha = String(repeating: "a", count: 64)
+        try "{\"bundle\":{\"sha256\":\"\(sha)\",\"bytes\":1000}}".write(to: www.appendingPathComponent("manifest.json"), atomically: true, encoding: .utf8)
+        try "0".write(to: home.appendingPathComponent("stub-speed"), atomically: true, encoding: .utf8)
+        for f in flags { fm.createFile(atPath: home.appendingPathComponent(f).path, contents: nil) }
+        let py = Process(), out = Pipe()
+        py.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+        py.arguments = ["-u", "-c", "import http.server,functools,sys\nclass H(http.server.SimpleHTTPRequestHandler):\n  def log_message(s,*a): pass\ns=http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(H,directory=sys.argv[1]))\nprint(s.server_port)\ns.serve_forever()", home.appendingPathComponent("www").path]
+        py.standardOutput = out; try py.run()
+        let port = String(data: out.fileHandleForReading.availableData, encoding: .utf8)!.trimmingCharacters(in: .whitespacesAndNewlines)
+        let env = AppEnvironment(home: home, isTestHome: true, server: URL(string: "http://127.0.0.1:\(port)")!)
+        try fm.createDirectory(at: env.setupScript.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let stub = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../apptests/stub-setup.sh").standardizedFileURL
+        try fm.copyItem(at: stub, to: env.setupScript)
+        try sha.write(to: env.setupDir.appendingPathComponent("SHA256"), atomically: true, encoding: .utf8)
+        try fm.createDirectory(at: env.appDir, withIntermediateDirectories: true)
+        try code.write(to: env.linkFile, atomically: true, encoding: .utf8)
+        let e = SetupEngine(env: env, log: AppLog(env.logFile)); e.setAuth(false)
+        return (env, e, py)
+    }
+    func end(_ env: AppEnvironment, _ py: Process) {
+        py.terminate()
+        if let s = try? String(contentsOf: env.home.appendingPathComponent("fake-agent.pid"), encoding: .utf8), let p = Int32(s.trimmingCharacters(in: .whitespacesAndNewlines)) { kill(p, SIGTERM) }
+        try? FileManager.default.removeItem(at: env.home)
+    }
+    func wait(_ e: SetupEngine, _ what: (SetupView) -> Bool) -> Bool {
+        for _ in 0..<300 { e.settle(); if !e.isBusy, what(e.view()) { return true }; Thread.sleep(forTimeInterval: 0.1) }
+        return false
+    }
+    func step(_ v: SetupView, _ id: StepID) -> StepView? { v.steps.first { $0.id == id } }
+    func runs(_ env: AppEnvironment) -> [String] { ((try? String(contentsOf: env.home.appendingPathComponent("stub-setup.log"), encoding: .utf8)) ?? "").split(separator: "\n").map { String($0) } }
+
+    @Test func oneLineBringsTheMacToTheClaudeSignInAndReadyComesAfterClaudeAnswers() throws {
+        let (env, e, py) = try start(["stub-fail-claude"]); defer { end(env, py) }
+        e.takeLink()
+        #expect(wait(e) { $0.next == .claude })
+        #expect(runs(env).map { $0.split(separator: " ")[0] } == ["connect", "install", "reelcreator-install", "voicebox-install"])
+        #expect(runs(env)[0].hasSuffix("link=yes") && !runs(env)[1].contains("link=yes") && !FileManager.default.fileExists(atPath: env.linkFile.path))
+        #expect(step(e.view(), .signin) == nil && step(e.view(), .voice)?.status == .done && !e.view().complete && e.state.json["pairing"] is NSNull)
+        e.start(.claude); #expect(wait(e) { self.step($0, .claude)?.status == .failed } && !e.view().complete)        // Claude did not answer: not ready
+        e.start(.claude); #expect(wait(e) { $0.complete } && step(e.view(), .ready)?.status == .done && e.view().overallPercent == 100)
+        for f in [env.logFile, env.stateFile] { #expect((try? String(contentsOf: f, encoding: .utf8))?.contains(code) == false) }
+        let again = SetupEngine(env: env, log: AppLog(env.logFile)); again.settle(); #expect(again.view().complete)
+    }
+
+    /// What a page shows after a stop: the kind of the error of one step.
+    func kind(_ e: SetupEngine, _ id: StepID) -> String? { step(e.view(), id)?.kind }
+    func soon(_ e: SetupEngine, _ what: () -> Bool) -> Bool { for _ in 0..<200 { e.settle(); if what() { return true }; Thread.sleep(forTimeInterval: 0.05) }; return false }
+    func write(_ env: AppEnvironment, _ f: String, _ t: String = "") { try! t.write(to: env.home.appendingPathComponent(f), atomically: true, encoding: .utf8) }
+    func remove(_ env: AppEnvironment, _ f: String) { try? FileManager.default.removeItem(at: env.home.appendingPathComponent(f)) }
+
+    @Test func aDownloadThatStoppedContinuesByItself() throws {
+        let (env, e, py) = try start(["stub-fail-install", "stub-cut-voice"]); defer { end(env, py) }
+        e.retryEvery = 0.6; e.takeLink()
+        #expect(soon(e) { self.kind(e, .tools) == "stopped" } && e.view().next == .tools)
+        #expect(wait(e) { $0.next == .claude } && step(e.view(), .voice)?.status == .done)                               // no click
+        #expect(runs(env).map { $0.split(separator: " ")[0] } == ["connect", "install", "install", "reelcreator-install", "voicebox-install", "voicebox-install"])
+    }
+
+    @Test func withNoInternetThePageSaysSoAndTheSetupContinuesByItself() throws {
+        let (env, e, py) = try start(); defer { end(env, py) }
+        let port = env.server.port!, www = env.home.appendingPathComponent("www").path
+        py.terminate(); py.waitUntilExit()
+        e.retryEvery = 0.6; e.takeLink()
+        #expect(soon(e) { self.kind(e, .connect) == "net" } && FileManager.default.fileExists(atPath: env.linkFile.path))   // the code waits
+        let again = Process(); again.executableURL = URL(fileURLWithPath: "/usr/bin/python3"); again.arguments = ["-m", "http.server", "\(port)", "--bind", "127.0.0.1", "-d", www]
+        again.standardOutput = FileHandle.nullDevice; again.standardError = FileHandle.nullDevice; try again.run(); defer { again.terminate() }
+        #expect(wait(e) { $0.next == .claude })
+    }
+
+    @Test func theSetupWaitsForFreeSpace() throws {
+        let (env, e, py) = try start(); defer { end(env, py) }
+        write(env, "fake-free-gb", "5"); e.retryEvery = 0.4; e.takeLink()
+        #expect(soon(e) { self.kind(e, .tools) == "disk" })
+        #expect(e.state.json["disk"] as? [String: Double] == ["free": 5, "need": 8] && runs(env).count == 1)                // connected, no download
+        write(env, "fake-free-gb", "2"); #expect(soon(e) { (e.state.json["disk"] as? [String: Double])?["free"] == 2 })
+        write(env, "fake-free-gb", "9"); #expect(soon(e) { self.step(e.view(), .tools)?.status == .done })
+        #expect(wait(e) { $0.next == .claude })
+    }
+
+    @Test func theFreeVoiceCanBeLeftOutWhenThereIsNoSpace() throws {
+        let (env, e, py) = try start(); defer { end(env, py) }
+        write(env, "stub-speed", "0.2"); e.takeLink(); #expect(soon(e) { self.step(e.view(), .tools)?.status == .running })
+        write(env, "fake-free-gb", "1.9"); #expect(soon(e) { self.kind(e, .voice) == "disk" } && e.view().next == .voice)
+        e.skipVoice(); #expect(wait(e) { $0.next == .claude } && step(e.view(), .voice)?.status == .skipped)
+    }
+
+    @Test func aClaudeSignInOnThePhoneEndsTheSetupToo() throws {
+        let (env, e, py) = try start(); defer { end(env, py) }
+        e.takeLink(); #expect(wait(e) { $0.next == .claude })
+        sqlite(env.agentDB, "INSERT OR REPLACE INTO settings VALUES ('claude_signed_in','1:\(Int(Date().timeIntervalSince1970 * 1000))')")
+        e.refresh(); #expect(wait(e) { $0.complete } && runs(env).last!.hasPrefix("claude-ready"))                      // ready after the answer of Claude
+        sqlite(env.agentDB, "INSERT OR REPLACE INTO settings VALUES ('claude_signed_in','0:1000')"); e.settle(); #expect(e.view().complete)   // an old look
+        sqlite(env.agentDB, "INSERT OR REPLACE INTO settings VALUES ('claude_signed_in','0:\(Int(Date().timeIntervalSince1970 * 1000) + 5000)')"); e.settle()
+        #expect(e.view().claudeOut && !e.view().complete && step(e.view(), .claude)?.enabled == true)
+    }
+
+    @Test func aServerWithTheOldBundleEndsAsBefore() throws {
+        let (env, e, py) = try start(["stub-old-bundle"]); defer { end(env, py) }
+        e.takeLink(); #expect(wait(e) { $0.next == .claude }); e.start(.claude)
+        #expect(wait(e) { $0.complete } && step(e.view(), .claude) == nil)
+    }
+
+    @Test func aMacThatTheUserRemovedCanConnectAgain() throws {
+        let (env, e, py) = try start(); defer { end(env, py) }
+        e.takeLink(); #expect(wait(e) { $0.next == .claude }); e.start(.claude); #expect(wait(e) { $0.complete })
+        sqlite(env.agentDB, "INSERT INTO settings VALUES ('revoked_at','1')")
+        #expect(wait(e) { $0.next == .signin } && e.state.json["linked"] as? Bool == false && e.state.json["removed"] as? Bool == true)
+    }
+
+    @Test func aFreeVoiceThatFailsDoesNotStopTheSetup() throws {
+        let (env, e, py) = try start(["stub-fail-voice"]); defer { end(env, py) }
+        e.takeLink(); #expect(wait(e) { $0.next == .claude } && step(e.view(), .voice)?.status == .failed && step(e.view(), .voice)?.enabled == true)
+        e.start(.claude); #expect(wait(e) { $0.complete })
+    }
+
+    @Test func aLinkThatWasUsedOpensTheUsualWay() throws {
+        let (env, e, py) = try start(["stub-old-link"]); defer { end(env, py) }
+        e.takeLink(); #expect(wait(e) { $0.next == .signin })
+        #expect(step(e.view(), .connect)?.error?.hasPrefix("The link does not work now") == true && step(e.view(), .signin)?.enabled == true && runs(env).count == 1)
+        e.takeLink(); #expect(wait(e) { $0.next == .signin } && runs(env).count == 1)                                  // the file is gone
     }
 }

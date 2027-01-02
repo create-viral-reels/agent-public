@@ -78,6 +78,9 @@ export function makeArgs(d, { scriptFile, projDir, workers, overridesFile, logoF
   return args;
 }
 
+/** A name in a reel or its caption has no "at" sign. An email address keeps it. */
+export const noAt = (s) => s.replace(/(^|[^\p{L}\p{N}._%+-])@(?=[\p{L}\p{N}_])/gu, '$1');
+
 /**
  * Lease `brand` {handle?, cta?} (the project's Instagram handle; API jobs/handlers/render.py) → the engine's
  * --brand file, or null. Re-checked here because it reaches the rendered video. An older engine ignores --brand.
@@ -94,7 +97,7 @@ export function cleanBrand(b) {
       if (!/^[A-Za-z0-9._]{1,30}$/.test(h)) throw bad('bad handle');
       out.handle = h;
     } else if (k === 'cta') {
-      const t = typeof v === 'string' ? v.normalize('NFC').replace(/\s+/g, ' ').trim() : '';
+      const t = typeof v === 'string' ? noAt(v.normalize('NFC').replace(/\s+/g, ' ').trim()) : '';
       if (!t || t.length > 80 || /[\u0000-\u001f\u007f-\u009f<>`]/.test(t)) throw bad('bad cta');
       out.cta = t;
     } else throw bad(`unknown key ${k}`);

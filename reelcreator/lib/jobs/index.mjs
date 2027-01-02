@@ -22,6 +22,7 @@ import * as templateCreate from './template_create.mjs';
 import * as reelTranscode from './reel_transcode.mjs';
 import * as reelStrip from './reel_strip.mjs';
 import * as voicePreview from './voice_preview.mjs';
+import * as noteText from './note_text.mjs';
 import * as narration from './narration.mjs';
 import * as facePrepare from './face_prepare.mjs';
 import { dropCache, sweepCache } from './face_common.mjs';
@@ -43,6 +44,7 @@ export const HANDLERS = {
   reel_strip: { run: reelStrip.run, resume: reelStrip.resume },   // the frame strip of an old reel (ffmpeg; reel edit)
   face_prepare: { run: facePrepare.run, resume: facePrepare.resume },   // a face video: words, face track, cuts (its reel is a `render`)
   voice_preview: { run: voicePreview.run },   // Voicebox voice samples (a restart makes them again: they are short)
+  note_text: { run: noteText.run, resume: noteText.resume },   // the words of a voice note, on this Mac (whisper-cli)
   narration: { run: narration.run, resume: narration.resume },   // the voice of a campaign reel, before its render
 };
 

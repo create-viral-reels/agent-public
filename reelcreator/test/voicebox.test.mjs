@@ -63,7 +63,7 @@ test('voicebox caps: collectCaps reports caps.voice.voicebox', async () => {
   process.env.CVR_VOICEBOX_APP = path.join(E.root, 'none.app'); process.env.CVR_VOICEBOX_BASE = DOWN;
   try {
     const caps = await collectCaps(E.P);
-    assert.deepEqual(caps.voice, { narration: false, voicebox: { installed: false, running: false, version: null, state: 'missing', reason: null, voices: [], preview: false } });
+    assert.deepEqual(caps.voice, { narration: false, voicebox: { installed: false, running: false, version: null, state: 'missing', reason: null, voices: [], preview: false }, noteText: { installed: false, v: 1, model: 'whisper large-v3-turbo-q5_0' } });
   } finally {
     for (const [k, v] of [['CVR_VOICEBOX_APP', old.a], ['CVR_VOICEBOX_BASE', old.b]]) { if (v == null) delete process.env[k]; else process.env[k] = v; }
     E.cleanup();

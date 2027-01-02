@@ -187,6 +187,18 @@ run_install "$T/home-b" CVR_APP_SYSTEM_APPS="$T/sysapps" CVR_APP_NO_OPEN=1
 check R1 "a writable /Applications gets the app (and CVR_APP_NO_OPEN does not open it)" \
   [ "$RC" -eq 0 -a -d "$T/sysapps/$APP_NAME" -a ! -e "$T/home-b/Applications" -a "$(grep -c . "$OPENLOG")" = 1 ]
 
+LINK="rc_ml_AbCdEfGhIjKlMnOpQrStUvWxYz012345"; LF="Library/Application Support/CreateViralReelsApp/link-code"
+mkdir -p "$T/home-l"
+check R1 "without a link there is no code file" [ ! -e "$HOME1/$LF" ]
+run_install "$T/home-l" CVR_LINK_CODE="$LINK" CVR_APP_NO_OPEN=1
+check R1 "the line of a link leaves its code for the app" [ "$RC" -eq 0 -a "$(cat "$T/home-l/$LF")" = "$LINK" -a "$(stat -f %Lp "$T/home-l/$LF")" = 600 ]
+r1_hidden() { ! grep -q 'rc_ml_' "$OUT" "$ERR"; }
+check R1 "the code is not in the output" r1_hidden
+rm -f "$T/home-l/$LF"; run_install "$T/home-l" CVR_LINK_CODE="$LINK" CVR_APP_NO_OPEN=1
+check R1 "the same version is already there: the code comes too" [ "$RC" -eq 0 -a -f "$T/home-l/$LF" ]
+rm -f "$T/home-l/$LF"; run_install "$T/home-l" CVR_LINK_CODE='rc_ml_x$(touch x)' CVR_APP_NO_OPEN=1
+check R1 "a code of a wrong form is not kept" [ "$RC" -eq 0 -a ! -e "$T/home-l/$LF" ]
+
 # ================================================================ R2 no macOS warning on first open
 echo; echo "R2 no macOS warning on first open"
 check R2 "the installed app has no com.apple.quarantine attribute" no_quarantine "$DEST1"

@@ -9,6 +9,11 @@ import * as L from './log.mjs';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+/** The one-time code of an install line (POST /api/agents/pair-link of the server): it connects this Mac with no approval. */
+export const LINK_RE = /^rc_ml_[A-Za-z0-9]{32}$/;
+/** The link was used, or it is too old. `reelcreator pair` ends with code 3, and setup.sh says what to do. */
+export class LinkError extends Error { constructor() { super('The link does not work now. Make a new link on your phone.'); } }
+
 export function normalizeServer(url) {
   let u;
   try { u = new URL(String(url || '')); } catch { throw new Error('--server must be a URL like https://reels.example.com'); }
@@ -27,7 +32,7 @@ export function defaultName() {
  * deps: {db, env, fetchImpl, print(line), openUrl(url) | false, sleep}
  * Returns {agentId, name, orgId}.
  */
-export async function pair({ server, name, force = false }, deps) {
+export async function pair({ server, name, force = false, linkCode = '' }, deps) {
   const { db } = deps;
   const env = deps.env || process.env;
   const print = deps.print || ((s) => process.stdout.write(s + '\n'));
@@ -48,22 +53,34 @@ export async function pair({ server, name, force = false }, deps) {
     await ks.set(ACCOUNTS.identity, id.seed);
   }
   const reqName = String(name || defaultName()).slice(0, 80);
-  const start = await postPlain(serverUrl, '/pair/start', {
-    publicKey: id.publicKey, hostname: os.hostname().slice(0, 120),
-    platform: `darwin-${process.arch === 'arm64' ? 'arm64' : 'x64'}`, agentVersion: AGENT_VERSION, name: reqName,
-  }, { fetchImpl: deps.fetchImpl });
-  if (!start || typeof start.deviceCode !== 'string' || typeof start.userCode !== 'string') throw new Error('The server gave an unexpected pairing reply.');
-  print('');
-  print(`  Pairing code:  ${start.userCode}`);
-  print(`  Approve it at: ${start.verifyUrl}`);
-  print('  (signed in as an admin; the page opens by itself)');
-  print('');
-  if (deps.openUrl !== false && start.verifyUrl && /^https?:\/\//.test(start.verifyUrl)) {
-    try { (deps.openUrl || openInBrowser)(start.verifyUrl); } catch { /* print is enough */ }
+  if (linkCode && !LINK_RE.test(linkCode)) throw new LinkError();
+  let start;
+  try {
+    start = await postPlain(serverUrl, '/pair/start', {
+      publicKey: id.publicKey, hostname: os.hostname().slice(0, 120),
+      platform: `darwin-${process.arch === 'arm64' ? 'arm64' : 'x64'}`, agentVersion: AGENT_VERSION, name: reqName,
+      ...(linkCode ? { linkCode } : {}),
+    }, { fetchImpl: deps.fetchImpl });
+  } catch (e) {
+    if (linkCode && e instanceof HttpError && e.reason === 'mac_link') throw new LinkError();
+    throw e;
+  }
+  // linked: the code of the install line approved this Mac. An old server ignores the code and gives a code to approve.
+  const linked = !!linkCode && start?.linked === true;
+  if (!start || typeof start.deviceCode !== 'string' || (!linked && typeof start.userCode !== 'string')) throw new Error('The server gave an unexpected pairing reply.');
+  if (!linked) {
+    print('');
+    print(`  Pairing code:  ${start.userCode}`);
+    print(`  Approve it at: ${start.verifyUrl}`);
+    print('  (signed in as an admin; the page opens by itself)');
+    print('');
+    if (deps.openUrl !== false && start.verifyUrl && /^https?:\/\//.test(start.verifyUrl)) {
+      try { (deps.openUrl || openInBrowser)(start.verifyUrl); } catch { /* print is enough */ }
+    }
   }
   const interval = Math.max(1, Math.min(30, +start.interval || 3)) * 1000;
   const end = Date.now() + Math.max(30, Math.min(3600, +start.expiresIn || 600)) * 1000;
-  let wait = interval;
+  let wait = linked ? 0 : interval;
   while (Date.now() < end) {
     await sleep(wait);
     let r;

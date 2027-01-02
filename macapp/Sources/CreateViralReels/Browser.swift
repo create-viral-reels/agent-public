@@ -252,7 +252,7 @@ final class Browser: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessa
     func showError(_ why: String, kind: String = "net") {
         page = .error
         var c = URLComponents(url: resources.appendingPathComponent("error.html"), resolvingAgainstBaseURL: false)!
-        c.queryItems = [URLQueryItem(name: "why", value: why), URLQueryItem(name: "kind", value: kind)]
+        c.queryItems = [URLQueryItem(name: "why", value: why), URLQueryItem(name: "kind", value: kind), URLQueryItem(name: "lang", value: lang)]
         webView.loadFileURL(c.url!, allowingReadAccessTo: resources)
         onStateChange?()
     }
@@ -275,8 +275,13 @@ final class Browser: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessa
         onStateChange?()
     }
 
-    private func pushSetup(_ st: [String: Any]) {
-        guard let d = try? JSONSerialization.data(withJSONObject: st), let json = String(data: d, encoding: .utf8) else { return }
+    /// The regular look at this Mac: the page changes only when the state changed (Claude signed out, the Mac was removed).
+    func setupRefreshed() { if page == .setup { pushSetup(engine.viewJSON(), always: false) } }
+    private var pushed = ""
+    private func pushSetup(_ st: [String: Any], always: Bool = true) {
+        var st = st; st["lang"] = lang
+        guard let d = try? JSONSerialization.data(withJSONObject: st, options: .sortedKeys), let json = String(data: d, encoding: .utf8), always || json != pushed else { return }
+        pushed = json
         webView.evaluateJavaScript("window.cvrSetup&&window.cvrSetup.update(\(json))")
     }
 
@@ -294,6 +299,7 @@ final class Browser: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessa
         // Fast while the user signs in or the setup page shows. Else one time in 30 seconds.
         if returnWhen == "signin" || page == .setup || authCount % 10 == 0 { probeAuth() }
         if reloadPending { reloadWhenIdle() }
+        if page == .panel { readPanelLang() }
         if page == .error, authCount % 4 == 0 { retryLoad() }                    // each 12 seconds, without a click
         if authCount % versionEvery == 0 { checkPanelVersion() }
     }
@@ -356,6 +362,8 @@ final class Browser: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessa
         case "ready": if page == .setup { pushSetup(engine.viewJSON()) }
         case "start": if let s = StepID(rawValue: body["step"] as? String ?? "") { engine.start(s) }
         case "skipVoice": engine.skipVoice()
+        case "lang": setLang(body["lang"] as? String == "hi" ? "hi" : "en"); pushSetup(engine.viewJSON())
+        case "storage": openExternal(URL(string: "x-apple.systempreferences:com.apple.settings.Storage")!)
         case "update": engine.updateAgent()
         case "updateLater": engine.dismissUpdate(); showPanel()
         case "signin": returnWhen = "signin"; showPanel(env.serverURL("/#/login"))
@@ -458,6 +466,27 @@ final class Browser: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessa
             if !loggedLoad, let u = webView.url, isServer(u) { loggedLoad = true; log.write("panel: loaded from \(env.serverOrigin)") }
         }
         onStateChange?()
+    }
+
+    // The words of the setup and offline pages: English or Hindi. First the language of macOS, then the choice of the user.
+    private var langFile: URL { env.appDir.appendingPathComponent("language") }
+    private lazy var langNow: String = (try? String(contentsOf: langFile, encoding: .utf8)).map { $0 == "hi" ? "hi" : "en" }
+        ?? ((env.hooks["CVR_APP_LANG"] ?? (env.isTestHome ? "en" : Locale.preferredLanguages.first ?? "")).hasPrefix("hi") ? "hi" : "en")
+    var lang: String { langNow }
+    private func setLang(_ l: String) {
+        guard l != langNow else { return }
+        langNow = l
+        try? FileManager.default.createDirectory(at: env.appDir, withIntermediateDirectories: true)
+        try? l.write(to: langFile, atomically: true, encoding: .utf8)
+    }
+    /// The panel has its own switch. A change there is the choice of the user too. Its first value is only its default.
+    private var panelLang: String?
+    private func readPanelLang() {
+        webView.evaluateJavaScript("window.CVRPanel&&CVRPanel.x&&CVRPanel.x.lang?CVRPanel.x.lang():''") { [weak self] v, _ in
+            guard let self, let l = v as? String, ["en", "hi"].contains(l) else { return }
+            if l == "hi" || (self.panelLang != nil && self.panelLang != l) { self.setLang(l) }
+            self.panelLang = l
+        }
     }
 
     /// The window frame follows the theme of the panel. The setup and offline pages then use the same theme.

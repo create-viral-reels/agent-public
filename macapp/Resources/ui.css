@@ -101,3 +101,23 @@ main{flex:1;overflow:auto;padding:28px 20px 40px}
 .logo{cursor:default}
 .errline{align-items:flex-start}
 .pairstep h3 .gtag{margin-left:8px}
+.btn[hidden]{display:none}
+/* one screen at a time (after a link from the phone): the forms of the prototype and of the first run of the panel */
+.mc-in{width:100%;max-width:480px;margin:0 auto;padding:32px 28px;display:flex;flex-direction:column;align-items:stretch;gap:14px;text-align:center;font-size:16px;border-radius:16px}
+.mc-in h1{font-size:24px;line-height:1.2;font-weight:900;text-wrap:balance}
+.mc-in p{margin:0;line-height:1.4}.mc-in .mu{color:var(--mute);font-size:14px}
+.mc-in .btn{min-height:48px;height:auto;padding:8px 16px;font-size:16px;line-height:1.25;white-space:normal}
+.mc-in .bar{height:10px;margin:0}
+.mc-in .errline{margin:0;text-align:left}
+.mc-in .okline{justify-content:center;margin:0}
+.mc-in .spin{align-self:center;width:24px;height:24px}
+.mc-run{font-variant-numeric:tabular-nums}
+.mc-ic{align-self:center;width:64px;height:64px;border-radius:15px;background:var(--pri);color:#fff;display:grid;place-items:center;flex:none}
+.mc-ic svg.i{width:34px;height:34px}.mc-ic.gy{background:var(--hover);color:var(--ink)}.mc-ic.k{background:var(--ok)}
+.mc-li{list-style:none;margin:0 auto;padding:0;display:flex;flex-direction:column;gap:10px;text-align:left}
+.mc-li li{display:flex;gap:10px;align-items:center;font-weight:700;min-height:28px;line-height:1.25}
+.mc-li .o{width:26px;height:26px;border-radius:50%;border:2px solid var(--line-3);display:grid;place-items:center;flex:none}
+.mc-li .d .o{background:var(--ok);border-color:var(--ok);color:#fff}.mc-li .n .o{border-color:var(--pri-ink);border-style:dashed}.mc-li .w{color:var(--mute);font-weight:400}
+.mc-vo{display:flex;flex-direction:column;gap:10px;padding:12px;border-radius:10px;background:var(--hover)}
+@media(max-height:560px){.mc-in{padding:18px 24px;gap:10px}.mc-in .mc-ic{width:48px;height:48px}.mc-in .mc-ic svg.i{width:26px;height:26px}.mc-li{gap:6px}}
+@media(prefers-reduced-motion:reduce){.spin{animation-duration:3s}.bar i{transition:none}}

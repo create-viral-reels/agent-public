@@ -24,6 +24,8 @@ public struct AgentSnapshot: Equatable {
     public var serverURL: String? = nil
     public var lastPollAt: Date? = nil
     public var launchd: LaunchdState = .unknown
+    public var claudeSignedIn: Bool? = nil     // what the agent saw at its last look. nil: an older agent, or no look yet
+    public var claudeAt: Double = 0            // the time of that look (ms)
     public var jobs: [AgentJob] = []
     public var voiceInstalled = false
     public var voiceState: String? = nil       // state/voicebox.json: installing | ready | failed | skipped
@@ -126,6 +128,7 @@ public struct AgentDetector {
                 s.serverURL = db.settings["server_url"]
                 if let t = db.settings["last_poll_at"], let ms = Double(t), ms > 0 { s.lastPollAt = Date(timeIntervalSince1970: ms / 1000) }
                 s.jobs = db.jobs
+                if let c = db.settings["claude_signed_in"]?.split(separator: ":"), c.count == 2, let at = Double(c[1]) { s.claudeSignedIn = c[0] == "1"; s.claudeAt = at }
             } else { s.pairing = .unknown }
         }
         s.launchd = s.launchAgentInstalled ? launchdProbe() : .notRunning
@@ -261,7 +264,7 @@ struct AgentDB {
         var r = AgentDB()
         var st: OpaquePointer?
         // The token and the identity key are not in this file (they are in the Keychain). The app reads only these keys.
-        let q1 = "SELECT key, value FROM settings WHERE key IN ('agent_id','server_url','name','revoked_at','last_poll_at')"
+        let q1 = "SELECT key, value FROM settings WHERE key IN ('agent_id','server_url','name','revoked_at','last_poll_at','claude_signed_in')"
         guard sqlite3_prepare_v2(db, q1, -1, &st, nil) == SQLITE_OK else { sqlite3_finalize(st); return nil }
         while sqlite3_step(st) == SQLITE_ROW {
             if let k = sqlite3_column_text(st, 0), let v = sqlite3_column_text(st, 1) { r.settings[String(cString: k)] = String(cString: v) }

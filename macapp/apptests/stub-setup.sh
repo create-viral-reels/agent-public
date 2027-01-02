@@ -11,7 +11,7 @@ ok()   { printf '  \033[32m✓\033[0m %s\n' "$*"; }
 info() { printf '  · %s\n' "$*"; }
 die()  { printf '  \033[31m✗\033[0m %s\n' "$*" >&2; exit 1; }
 step() { printf '\n\033[1m%s\033[0m\n' "$*"; }
-printf '%s skipvoice=%s noopen=%s\n' "$*" "${CVR_SKIP_VOICEBOX:-}" "${CVR_PAIR_NO_OPEN:-}" >> "$HOME/stub-setup.log"
+printf '%s skipvoice=%s noopen=%s%s\n' "$*" "${CVR_SKIP_VOICEBOX:-}" "${CVR_PAIR_NO_OPEN:-}" "${CVR_LINK_CODE:+ link=yes}" >> "$HOME/stub-setup.log"
 mkf() { mkdir -p "$(dirname "$1")"; : > "$1"; }
 # grow <file> <bytes>: a download that the app can see (a sparse file: no real disk use)
 grow() {
@@ -43,9 +43,15 @@ case "$cmd" in
     mkf "$ROOT/reelcreator/reelcreator.mjs"; mkf "$ROOT/bin/reelcreator"
     ok "reelcreator v0.1.0 copied to $ROOT/reelcreator"
     ok "wrapper $ROOT/bin/reelcreator"
+    if [ -n "${CVR_LINK_CODE:-}" ]; then
+      step "Connect this Mac with your link"
+      if once stub-old-link; then printf '  ✗ The link does not work now. Make a new link on your phone.\n' >&2; die "The link does not work now. Make a new link on your phone."; fi
+      : > "$HOME/stub-approved"
+    else
     step "Pair this Mac (approve the code in the web app)"
     [ "${CVR_PAIR_NO_OPEN:-}" = "1" ] || die "the app did not ask for a closed browser"
     printf '\n  Pairing code:  WDJB-MJHT\n  Approve it at: %s/#/agents/pair?code=WDJB-MJHT\n  (signed in as an admin; the page opens by itself)\n\n' "$server"
+    fi
     i=0; while [ ! -e "$HOME/stub-approved" ]; do sleep 0.3; i=$((i + 1)); [ $i -lt 400 ] || { printf '  ✗ The pairing code expired. Run reelcreator pair again.\n' >&2; die "pairing did not finish"; }; done
     rm -f "$HOME/stub-approved"
     mkdir -p "$(dirname "$DB")"
@@ -117,6 +123,13 @@ case "$cmd" in
     mkf "$ROOT/runtime/voicebox/Voicebox.app/Contents/MacOS/voicebox-server"
     printf '{"state":"ready","reason":"","version":"0.7.3"}\n' > "$ROOT/state/voicebox.json"
     ok "Voicebox 0.7.3 -> $ROOT/runtime/voicebox (sha256 + Developer ID verified; voice models download on first use)"
+    ;;
+  claude-ready)
+    [ ! -e "$HOME/stub-old-bundle" ] || die "unknown command: claude-ready (install|connect|status)"
+    step "Claude on this Mac"
+    info "waiting for your Claude sign-in"; sleep "$SPEED"
+    once stub-fail-claude && die "Claude did not answer. Check your internet connection, then try again."
+    ok "signed in to Claude"; info "asking Claude one time"; ok "Claude answers"
     ;;
   *) die "unknown command: $cmd" ;;
 esac

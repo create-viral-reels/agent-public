@@ -160,6 +160,7 @@ test('render: lease brand -> --brand file (handle/cta re-checked), check summary
   assert.ok(!makeArgs({ style: 'a' }, o).includes('--brand'));
   assert.ok(!makeArgs({ style: 'a', brand: { handle: '' } }, o).includes('--brand'));
   assert.deepEqual(cleanBrand({ handle: ' @abc_1 ', cta: ' Follow  karo ' }), { handle: 'abc_1', cta: 'Follow karo' });
+  assert.equal(cleanBrand({ cta: 'Follow @abc_1 or write to me@abc.in' }).cta, 'Follow abc_1 or write to me@abc.in');
   assert.equal(cleanBrand(null), null);
   for (const b of [{ handle: 'a b' }, { cta: '<b>' }, { cta: 'x'.repeat(81) }, { website: 'https://x' }, ['a']])
     assert.throws(() => cleanBrand(b), /brand/, JSON.stringify(b));

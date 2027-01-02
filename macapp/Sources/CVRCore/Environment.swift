@@ -1,6 +1,6 @@
 import Foundation
 
-public let appVersion = "1.0.5"
+public let appVersion = "1.0.6"
 public let appBundleID = "com.articleinnovator.createviralreels.mac"
 public let defaultServer = "https://createviralreels.articleinnovator.com"
 /// The LaunchAgent label that agent/setup.sh writes. The app reads it. The app never writes it.
@@ -77,6 +77,8 @@ public struct AppEnvironment {
     public var agentDB: URL { agentRoot.appendingPathComponent("reelcreator-state/reelcreator.db") }
     /// The folder of the app itself: its setup state, its downloads and its log.
     public var appDir: URL { appSupportBase.appendingPathComponent("CreateViralReelsApp", isDirectory: true) }
+    /// The one-time code of the install line (install-app.sh writes it, mode 600). LinkCode reads and deletes it.
+    public var linkFile: URL { appDir.appendingPathComponent("link-code") }
     public var stateFile: URL { appDir.appendingPathComponent("setup.json") }
     public var downloadsDir: URL { appDir.appendingPathComponent("downloads", isDirectory: true) }
     public var logFile: URL { appDir.appendingPathComponent("app.log") }
@@ -88,6 +90,24 @@ public struct AppEnvironment {
         if let p = server.port { s += ":\(p)" }
         return s
     }
+}
+
+/// The code of a link from the phone: it connects this Mac with no sign-in, one time, for 30 minutes.
+public enum LinkCode {
+    static let maxAge: TimeInterval = 30 * 60
+    /// The code that waits, or nil. A file that is too old or has a wrong form goes away.
+    public static func read(_ f: URL, now: Date = Date()) -> String? {
+        let fm = FileManager.default
+        guard let a = try? fm.attributesOfItem(atPath: f.path) else { return nil }
+        if (a[.type] as? FileAttributeType) == .typeRegular, let at = a[.modificationDate] as? Date, now.timeIntervalSince(at) < maxAge,
+           let n = a[.size] as? Int, n < 100, let s = try? String(contentsOf: f, encoding: .utf8) {
+            let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
+            if t.range(of: "^rc_ml_[A-Za-z0-9]{32}$", options: .regularExpression) != nil { return t }
+        }
+        drop(f)
+        return nil
+    }
+    public static func drop(_ f: URL) { try? FileManager.default.removeItem(at: f) }
 }
 
 /// A small log file of the app. It never gets a token, a key or a cookie: callers give it plain status text only.

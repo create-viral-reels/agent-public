@@ -64,7 +64,7 @@ public final class SetupEngine {
     /// Without `done`, a refresh that already waits is enough.
     public func refresh(_ done: (() -> Void)? = nil) {
         if done == nil, refreshWaits.swap(true) { return }
-        q.async { if done == nil { self.refreshWaits.set(false) }; self.publish(); if let done { done() } else { self.onRefresh?() } }
+        q.async { if done == nil { self.refreshWaits.set(false) }; self.publish(); if let done { done() } else { self.onRefresh?() }; if self.box.get().view.next == .claude { self.goOn() } }
     }
     /// Called after a refresh without `done`, on the queue of the engine.
     public var onRefresh: (() -> Void)?
@@ -75,10 +75,18 @@ public final class SetupEngine {
         let s = detector.snapshot(), v = computeView(s)
         let st = AgentDetector.status(s, serverBundleVersion: manifest?.bundleVersion, setupRuns: runtime != nil)
         let offer = runtime == nil && !updateDismissed && !env.isLiveHook && st.offersUpdate
-        var o = SetupEngine.json(v, env: env, signedIn: signedIn, email: userEmail, busy: runtime != nil, pairing: pairing, update: offer)
+        var o = SetupEngine.json(v, env: env, signedIn: signedIn, email: userEmail, busy: runtime != nil, pairing: pairing, update: offer, linked: persisted.linked == true)
         // An update that stopped: the tools of the Mac still work, so the step is "Done". The update message says why.
         o["updateError"] = persisted.errors[StepID.tools.rawValue] as Any? ?? NSNull()
         o["mac"] = ["state": st.key, "title": st.title, "second": st.secondLine ?? ""]
+        o["removed"] = s.revoked
+        if let r = runtime, var list = o["steps"] as? [[String: Any]], let i = list.firstIndex(where: { $0["id"] as? String == r.step.rawValue }) { list[i]["run"] = SetupEngine.runJSON(r); o["steps"] = list }
+        if let e = o["steps"] as? [[String: Any]], let f = e.first(where: { $0["kind"] as? String == StopKind.disk.rawValue }), let id = StepID(rawValue: f["id"] as? String ?? "") {
+            let need = spaceNeeded(id), free = freeDisk()
+            o["disk"] = ["free": Double(free) / 1e9, "need": Double(need) / 1e9]
+        }
+        // The user removed this Mac: the link of that time is over, so the usual way is open.
+        if s.revoked, runtime == nil, persisted.linked == true, LinkCode.read(env.linkFile) == nil { persisted.linked = nil; save(); q.async { self.changed() } }
         box.set(EngineState(snapshot: s, status: st, view: v, json: o, manifest: manifest, busy: runtime != nil))
     }
 
@@ -108,21 +116,27 @@ public final class SetupEngine {
     public func offerUpdate() { q.async { if self.updateDismissed { self.updateDismissed = false; self.changed() } } }
     public func dismissUpdate() { q.async { self.updateDismissed = true; self.changed() } }
 
-    public static func json(_ v: SetupView, env: AppEnvironment, signedIn: Bool?, email: String, busy: Bool, pairing: (code: String, url: String)?, update: Bool = false) -> [String: Any] {
+    public static func json(_ v: SetupView, env: AppEnvironment, signedIn: Bool?, email: String, busy: Bool, pairing: (code: String, url: String)?, update: Bool = false, linked: Bool = false) -> [String: Any] {
         var o: [String: Any] = [
             "update": update,
             "appVersion": appVersion, "server": env.serverOrigin, "overallPercent": v.overallPercent,
             "complete": v.complete, "existingAgent": v.existingAgent, "busy": busy,
-            "signedIn": signedIn as Any? ?? NSNull(), "email": email,
+            "signedIn": signedIn as Any? ?? NSNull(), "email": email, "linked": linked, "downloadPercent": SetupModel.downloadPercent(v), "claudeOut": v.claudeOut,
             "steps": v.steps.map { s -> [String: Any] in
                 ["id": s.id.rawValue, "title": s.title, "status": s.status.rawValue, "percent": s.percent, "detail": s.detail,
                  "error": s.error as Any? ?? NSNull(), "size": s.size as Any? ?? NSNull(), "optional": s.optional,
-                 "enabled": s.enabled, "interrupted": s.interrupted]
+                 "enabled": s.enabled, "interrupted": s.interrupted, "kind": s.kind as Any? ?? NSNull()]
             },
         ]
         o["next"] = v.next?.rawValue ?? NSNull()
         if let p = pairing { o["pairing"] = ["code": p.code, "url": p.url] } else { o["pairing"] = NSNull() }
         return o
+    }
+
+    /// The numbers of the step that runs. The page makes its words from them (English or Hindi).
+    public static func runJSON(_ r: StepRuntime) -> [String: Any] {
+        ["label": r.label.isEmpty ? r.activity : r.label, "done": r.bytesDone as Any? ?? NSNull(), "total": r.bytesTotal as Any? ?? NSNull(),
+         "left": r.sizeLeft as Any? ?? NSNull(), "eta": r.etaSeconds as Any? ?? NSNull()]
     }
 
     private func changed() { publish(); onChange?() }
@@ -133,24 +147,97 @@ public final class SetupEngine {
     /// Starts a step that the user asked for. Does nothing when another step runs.
     public func start(_ step: StepID) {
         q.async {
+            // The user closed the page of Claude: the button opens it again.
+            if step == .claude, self.runtime?.step == .claude, !self.stopping, !self.redo { self.redo = true; self.runner?.terminate(); return }
             guard self.runtime == nil, !self.stopping else { return }
             let v = self.computeView()
-            guard let s = v.steps.first(where: { $0.id == step }), s.enabled, [.tools, .connect, .voice].contains(step) else { return }
+            guard let s = v.steps.first(where: { $0.id == step }), s.enabled, [.tools, .connect, .voice, .claude].contains(step) else { return }
             self.begin(step)
         }
     }
 
+    private var redo = false
+
     /// Continues the step that ran when the app closed. Returns immediately.
     public func resumeIfInterrupted() {
         q.async {
-            guard let step = self.interrupted, self.runtime == nil else { return }
+            guard self.runtime == nil else { return }
+            guard let step = self.interrupted else { self.goOn(atStart: true); return }
             let v = self.computeView()
-            if let s = v.steps.first(where: { $0.id == step }), s.enabled { self.log.write("setup: continue \(step.rawValue) after a restart"); self.begin(step) }
-            else { self.interrupted = nil; self.changed() }
+            // The Claude sign-in opens a browser: only the user starts it.
+            if step != .claude, let s = v.steps.first(where: { $0.id == step }), s.enabled { self.log.write("setup: continue \(step.rawValue) after a restart"); self.begin(step) }
+            else { self.interrupted = nil; self.changed(); self.goOn(atStart: true) }
         }
     }
 
-    public func skipVoice() { q.async { self.persisted.voiceSkipped = true; self.persisted.errors[StepID.voice.rawValue] = nil; self.save(); self.changed() } }
+    /// The install line of a link left its code (install-app.sh): the setup starts by itself, with no sign-in and no approval.
+    /// Called at the start of the app and each time the user opens it.
+    public func takeLink() {
+        q.async {
+            guard self.runtime == nil, !self.stopping, LinkCode.read(self.env.linkFile) != nil else { return }
+            if self.detector.snapshot().paired { LinkCode.drop(self.env.linkFile); self.log.write("setup: a link came, but this Mac is connected"); return }
+            self.log.write("setup: a link from the phone starts the setup")
+            self.persisted.linked = true; self.save()
+            self.begin(.connect)
+        }
+    }
+
+    /// After a link the next step starts by itself. The Claude sign-in waits for the user.
+    private func goOn(atStart: Bool = false) {
+        guard persisted.linked == true, runtime == nil, !stopping, !updating else { return }
+        let s = detector.snapshot(), v = computeView(s)
+        guard let n = v.next, let st = v.steps.first(where: { $0.id == n }), st.enabled else { return }
+        if [.tools, .voice].contains(n), st.status == .pending || (atStart && retries(n)) { begin(n) }
+        else if n == .connect, atStart, retries(n) { begin(n) }
+        else if n == .claude, st.status == .pending, s.claudeSignedIn == true, s.claudeAt > askedAt { askedAt = s.claudeAt; begin(.claude) }   // signed in on the phone: only the question to Claude is open
+    }
+    private var askedAt = 0.0
+
+    // ---- after a link, a download that stopped goes on by itself
+
+    private func retries(_ step: StepID) -> Bool { persisted.errors[step.rawValue] != nil && (persisted.kinds?[step.rawValue].flatMap(StopKind.init)?.retries ?? false) }
+    /// Seconds until the next try by itself. A test makes it shorter.
+    var retryEvery: TimeInterval = 15
+    private var tries: [StepID: Int] = [:]
+    private var retryTimer: DispatchSourceTimer?
+    private func retryLater(_ step: StepID) {
+        guard persisted.linked == true, !stopping, retries(step) else { return }
+        let t = DispatchSource.makeTimerSource(queue: q)
+        t.schedule(deadline: .now() + retryEvery)
+        t.setEventHandler { [weak self] in self?.retryNow() }
+        retryTimer?.cancel(); retryTimer = t; t.resume()
+    }
+    private func retryNow() {
+        guard persisted.linked == true, runtime == nil, !stopping, let n = computeView().next, retries(n) else { return }
+        // Still no space: the page shows the new numbers, and no step starts.
+        if persisted.kinds?[n.rawValue] == StopKind.disk.rawValue, freeDisk() < spaceNeeded(n) { changed(); retryLater(n); return }
+        begin(n)
+    }
+    /// The network came back, or the Mac woke up.
+    public func networkBack() { q.async { self.retryNow() } }
+
+    // ---- free space
+
+    /// Free bytes of the disk of the home folder. A test home gives its own number (GB) in "fake-free-gb".
+    func freeDisk() -> Int64 {
+        if env.isTestHome, !env.isLiveHook {
+            guard let t = try? String(contentsOf: env.home.appendingPathComponent("fake-free-gb"), encoding: .utf8), let g = Double(t.trimmingCharacters(in: .whitespacesAndNewlines)) else { return 100_000_000_000 }
+            return Int64(g * 1e9)
+        }
+        let a = try? FileManager.default.attributesOfFileSystem(forPath: env.home.path)
+        return (a?[.systemFreeSize] as? NSNumber)?.int64Value ?? .max
+    }
+    /// What a step still needs: the part that is on this Mac already is not counted again.
+    func spaceNeeded(_ step: StepID) -> Int64 {
+        let f = min(1, persisted.progress?[step.rawValue]?.fraction ?? 0)
+        switch step {
+        case .tools: return InstallSizes.freeSpace - Int64(Double(InstallSizes.toolsOnDisk) * f)
+        case .voice: return InstallSizes.voiceSpace - Int64(Double(InstallSizes.voice) * f)
+        default: return 0
+        }
+    }
+
+    public func skipVoice() { q.async { guard self.runtime?.step != .voice else { return }; self.persisted.voiceSkipped = true; self.persisted.errors[StepID.voice.rawValue] = nil; self.save(); self.changed(); self.goOn() } }
     public func markFinished() { q.async { if !self.persisted.finishedOnce { self.persisted.finishedOnce = true; self.save() } } }
 
     /// The user asked for an update of an agent that is already on this Mac: the same two commands as the Terminal command.
@@ -188,6 +275,12 @@ public final class SetupEngine {
         // The live hook drives the app on the real home of the user: no download and no installer, so the agent stays as it is.
         if env.isLiveHook { updating = false; log.write("setup: the live hook does not start \(step.rawValue)"); return }
         interrupted = nil
+        retryTimer?.cancel(); retryTimer = nil
+        if !updating, [.tools, .voice].contains(step), freeDisk() < spaceNeeded(step) {
+            persisted.errors[step.rawValue] = "This Mac has not enough free space. Remove some files, then try again."
+            persisted.kinds = (persisted.kinds ?? [:]).merging([step.rawValue: StopKind.disk.rawValue]) { _, n in n }
+            save(); log.write("setup: \(step.rawValue) waits for free space"); changed(); retryLater(step); return
+        }
         before = persisted.progress?[step.rawValue] ?? SavedProgress()
         real = 0; realBase = 0; again = ""
         runtime = StepRuntime(step: step)
@@ -195,6 +288,7 @@ public final class SetupEngine {
         persisted.running = step
         persisted.errors[step.rawValue] = nil
         if step == .voice { persisted.voiceSkipped = false }
+        if step == .connect || (step == .claude && persisted.claude != "ok") { persisted.claude = "needed" }
         save()
         startedAt = Date()
         bundleShare = 0; phaseBase = 0
@@ -202,10 +296,13 @@ public final class SetupEngine {
         pairing = nil
         log.write("setup: start \(step.rawValue)")
         startTicker()
+        // The Mac does not go to sleep by itself during a download. The lid must stay open.
+        if awake == nil { awake = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .idleSystemSleepDisabled], reason: "Create Viral Reels gets its tools") }
         changed()
         switch step {
         case .connect:
-            phases = [Phase(args: ["connect", "--server", env.serverOrigin], plan: InstallPlans.connect, share: 1)]
+            if persisted.linked == true, LinkCode.read(env.linkFile) == nil { endLink(); end(step, error: Self.linkText, .link); return }
+            phases = [Phase(args: ["connect", "--server", env.serverOrigin], plan: persisted.linked == true ? InstallPlans.connectLink : InstallPlans.connect, share: 1)]
             getManifest(step)
         case .tools:
             phases = [Phase(args: ["install"], plan: InstallPlans.tools, share: 0.97),
@@ -215,9 +312,16 @@ public final class SetupEngine {
             phases = [Phase(args: ["voicebox-install"], plan: InstallPlans.voice, share: 1)]
             // A Mac without the installer folder (it was deleted, or an old install): the app gets it first.
             if FileManager.default.fileExists(atPath: env.setupScript.path) { nextPhase() } else { getManifest(step) }
+        case .claude:
+            phases = [Phase(args: ["claude-ready"], plan: InstallPlans.claude, share: 1)]
+            nextPhase()
         default: break
         }
     }
+
+    static let linkText = "The link does not work now. Make a new link on your phone and use its line, or sign in here."
+    /// The link is of no use any more: the usual way (sign in, then approve) is open again.
+    private func endLink() { persisted.linked = nil; LinkCode.drop(env.linkFile) }
 
     /// The page never goes back: it shows the highest value.
     private func advance(_ r: inout StepRuntime, to f: Double) { real = max(real, min(1, f)); r.fraction = max(r.fraction, real) }
@@ -237,7 +341,13 @@ public final class SetupEngine {
     }
     private var startedNow: Set<String> = []
 
-    private func end(_ step: StepID, error: String?) {
+    private var awake: NSObjectProtocol?
+
+    private func end(_ step: StepID, error: String?, _ kind: StopKind = .other) {
+        if let a = awake { ProcessInfo.processInfo.endActivity(a); awake = nil }
+        var kind = kind
+        // A download that stops again and again needs the user.
+        if error != nil, kind == .stopped { tries[step, default: 0] += 1; if tries[step]! > 3 { kind = .other; tries[step] = 0 } }
         keepProgress(force: true)
         startedNow = []
         ticker?.cancel(); ticker = nil
@@ -250,16 +360,30 @@ public final class SetupEngine {
             log.flush(); return
         }
         persisted.running = nil
-        if let error { persisted.errors[step.rawValue] = error; log.write("setup: \(step.rawValue) failed: \(error)") }
+        persisted.kinds?[step.rawValue] = nil
+        if let error { persisted.errors[step.rawValue] = error; persisted.kinds = (persisted.kinds ?? [:]).merging([step.rawValue: kind.rawValue]) { _, n in n }; log.write("setup: \(step.rawValue) failed: \(error)") }
         else {
             persisted.errors[step.rawValue] = nil
             persisted.progress?[step.rawValue] = nil
+            if step == .connect { LinkCode.drop(env.linkFile) }
+            tries[step] = nil
+            if step == .claude { persisted.claude = "ok"; persisted.claudeAt = Date().timeIntervalSince1970 * 1000 }
             if step == .tools { persisted.toolsCompleted = true; BundleVersion.commit(env.setupDir) }
             log.write("setup: \(step.rawValue) done")
         }
         save()
         changed()
         if step == .tools { updating = false }
+        if error == nil || step == .voice { goOn() }
+        if error != nil { if kind == .stopped { findNet(step) }; retryLater(step) }
+    }
+
+    /// A download stopped: is it the internet of this Mac?
+    private func findNet(_ step: StepID) {
+        fetchManifest { m in self.q.async {
+            guard m == nil, self.runtime == nil, self.persisted.kinds?[step.rawValue] == StopKind.stopped.rawValue else { return }
+            self.persisted.kinds?[step.rawValue] = StopKind.net.rawValue; self.tries[step] = 0; self.save(); self.changed()
+        } }
     }
 
     private func startTicker() {
@@ -283,7 +407,7 @@ public final class SetupEngine {
             }
             let cur = tr.current < tr.milestones.count ? tr.milestones[tr.current] : nil
             advance(&r, to: scriptBase + scriptSpan * tr.fraction(partBytes: part))
-            r.activity = activityText(tr)
+            r.activity = activityText(tr); r.label = tr.activity
             if let c = cur, c.partBytes > 0, part > 0 { r.bytesDone = min(part, c.partBytes); r.bytesTotal = c.partBytes; r.sizeLeft = nil; r.totalIsExact = false }
             else {
                 // No single download now: the weights of the plan are about the MB that each part gets.
@@ -334,7 +458,7 @@ public final class SetupEngine {
         fetchManifest { m in
             self.q.async {
                 guard self.runtime?.step == step, !self.stopping else { return }
-                guard let m else { self.end(step, error: "The app cannot reach the server. Check your internet connection, then try again."); return }
+                guard let m else { self.end(step, error: "The app cannot reach the server. Check your internet connection, then try again.", .net); return }
                 self.manifest = m
                 let fm = FileManager.default
                 let have = (try? String(contentsOf: self.env.setupDir.appendingPathComponent("SHA256"), encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -361,7 +485,7 @@ public final class SetupEngine {
         if (try? String(contentsOf: tag, encoding: .utf8)) != m.bundleSHA256 { try? FileManager.default.removeItem(at: part) }
         try? FileManager.default.createDirectory(at: env.downloadsDir, withIntermediateDirectories: true)
         try? m.bundleSHA256.write(to: tag, atomically: true, encoding: .utf8)
-        runtime?.activity = "The agent and the reel engine"
+        runtime?.activity = "The reel maker"; runtime?.label = "The reel maker"
         let d = FileDownloader(); downloader = d
         d.download(env.serverURL("/install/cvr-agent.tar.gz"), to: part, sha256: m.bundleSHA256, progress: { got, total in
             self.q.async {
@@ -369,7 +493,7 @@ public final class SetupEngine {
                 let t = total ?? m.bundleBytes ?? InstallSizes.bundle
                 r.bytesDone = got; r.bytesTotal = t; r.totalIsExact = total != nil || m.bundleBytes != nil
                 // Fewer bytes than before: the server has a new bundle, or the part file was damaged.
-                if got < self.before.bundleBytes { r.activity = "Downloading the agent and the reel engine again" }
+                if got < self.before.bundleBytes { r.activity = "Downloading the reel maker again" }
                 self.advance(&r, to: self.bundleShare * min(1, Double(got) / Double(max(1, t))))
                 self.runtime = r
                 self.keepProgress()
@@ -380,7 +504,7 @@ public final class SetupEngine {
                 self.downloader = nil
                 switch res {
                 case .failure(let e):
-                    self.end(step, error: e.message)
+                    self.end(step, error: e.message, e.kind)
                 case .success(let file):
                     self.runtime?.bytesDone = nil; self.runtime?.bytesTotal = nil; self.runtime?.totalIsExact = false
                     // The unpack takes some seconds. The state of this Mac continues to change in that time.
@@ -403,11 +527,11 @@ public final class SetupEngine {
         let fm = FileManager.default
         let dest = env.setupDir, new = URL(fileURLWithPath: dest.path + ".new")
         try? fm.removeItem(at: new)
-        do { try fm.createDirectory(at: new, withIntermediateDirectories: true) } catch { return "The folder for the installer could not be made." }
+        do { try fm.createDirectory(at: new, withIntermediateDirectories: true) } catch { return "The app could not make its folder. Look at the free space of this Mac." }
         p.executableURL = URL(fileURLWithPath: "/usr/bin/tar")
         p.arguments = ["-xzf", file.path, "-C", new.path]
         p.standardOutput = FileHandle.nullDevice; p.standardError = FileHandle.nullDevice
-        guard let ended = try? p.start() else { return "The installer could not be unpacked." }
+        guard let ended = try? p.start() else { return "The download could not be opened. Try again." }
         ended.wait()
         // The app quits: the archive is complete and stays, so the next start only unpacks it.
         if p.terminationReason == .uncaughtSignal { try? fm.removeItem(at: new); return "The unpack stopped." }
@@ -415,7 +539,7 @@ public final class SetupEngine {
               fm.fileExists(atPath: new.appendingPathComponent("agent/setup.sh").path),
               fm.fileExists(atPath: new.appendingPathComponent("engine/cli.mjs").path) else {
             try? fm.removeItem(at: new); try? fm.removeItem(at: file)
-            return "The installer from the server is not complete. Try again."
+            return "The download is not complete. Try again."
         }
         try? sha.write(to: new.appendingPathComponent("SHA256"), atomically: true, encoding: .utf8)
         // VERSION says what is installed. The version of the new bundle waits in VERSION.next until the tools step ends,
@@ -424,7 +548,7 @@ public final class SetupEngine {
         try? fm.moveItem(at: ver, to: next)
         try? fm.copyItem(at: dest.appendingPathComponent("VERSION"), to: ver)
         try? fm.removeItem(at: dest)
-        do { try fm.moveItem(at: new, to: dest) } catch { return "The installer could not be put in place." }
+        do { try fm.moveItem(at: new, to: dest) } catch { return "The files could not be put in place. Try again." }
         try? fm.removeItem(at: file)
         return nil
     }
@@ -437,7 +561,7 @@ public final class SetupEngine {
         guard let step = runtime?.step else { return }
         let script = env.setupScript
         guard FileManager.default.fileExists(atPath: script.path) else {
-            end(step, error: "The installer is not on this Mac. Try again: the app gets it from the server."); return
+            end(step, error: "A part of the app is not on this Mac. Try again."); return
         }
         // A test home never runs a script from outside that home.
         if env.isTestHome, env.isLiveHook || !script.path.hasPrefix(env.home.path + "/") { end(step, error: "test home: refused a script outside it"); return }
@@ -450,13 +574,14 @@ public final class SetupEngine {
             // The app shows the code and opens the approval page in its own window.
             "CVR_PAIR_NO_OPEN": "1",
         ]
+        if step == .connect, persisted.linked == true, let c = LinkCode.read(env.linkFile) { e["CVR_LINK_CODE"] = c }
         // The free voice is its own, optional step. An installed voice stays as it is (the installer then only checks it).
         if step != .voice, !detector.snapshot().voiceInstalled { e["CVR_SKIP_VOICEBOX"] = "1" }
         let r = ScriptRunner(executable: "/bin/bash", args: [script.path] + args, env: e, cwd: env.home.path)
         r.onLine = { [weak self] raw in self?.q.async { self?.handleLine(raw) } }
         r.onExit = { [weak self] code in self?.q.async { self?.handleExit(step, code) } }
         runner = r
-        do { try r.start() } catch { end(step, error: "The installer did not start: \(error.localizedDescription)") }
+        do { try r.start() } catch { end(step, error: "This part did not start. Try again.") }
     }
 
     private func activityText(_ tr: InstallTracker) -> String { !again.isEmpty && tr.activity == again ? Milestone.againText(again) : tr.activity }
@@ -481,7 +606,7 @@ public final class SetupEngine {
         if case .step(let m) = line { log.write("setup: \(Self.scrub(m))") }
         if let tr = tracker, var r = runtime {
             advance(&r, to: scriptBase + scriptSpan * tr.fraction())
-            r.activity = activityText(tr)
+            r.activity = activityText(tr); r.label = tr.activity
             runtime = r
             keepProgress()
         }
@@ -490,18 +615,28 @@ public final class SetupEngine {
 
     private func handleExit(_ step: StepID, _ code: Int32) {
         guard runtime?.step == step else { return }
+        if redo { redo = false; if code != 0, !stopping { ticker?.cancel(); ticker = nil; runner = nil; runtime = nil; begin(.claude); return } }
         let tr = tracker
         if code == 0 {
             if step == .voice {
                 let s = detector.snapshot()
                 if !s.voiceInstalled {
-                    end(step, error: "The free voice did not install: " + (s.voiceReason ?? tr?.lastWarn ?? "the reason is not known") + ". Reels still work with the other voices."); return
+                    end(step, error: "The free voice did not install: " + (s.voiceReason ?? tr?.lastWarn ?? "the reason is not known") + ". Reels still work with the other voices.", (s.voiceReason ?? "").contains("download stopped") ? .stopped : (s.voiceReason ?? "").contains("free disk") ? .disk : .other); return
                 }
             }
             nextPhase()
+        } else if step == .connect, persisted.linked == true, tr?.lastFail?.hasPrefix("The link does not work now") == true {
+            endLink(); end(step, error: Self.linkText, .link)
         } else {
-            end(step, error: Self.scrub(Self.failText(fail: tr?.lastFail, warn: tr?.lastWarn, activity: tr?.activity ?? "", code: code)))
+            // A server with an older bundle has no question to Claude: the setup is then at its end, as before.
+            if step == .claude, tr?.lastFail?.hasPrefix("unknown command") == true { end(step, error: nil); persisted.claude = nil; save(); changed(); return }
+            end(step, error: Self.scrub(Self.failText(fail: tr?.lastFail, warn: tr?.lastWarn, activity: tr?.activity ?? "", code: code)),
+                step == .claude ? StopKind.claude(tr?.lastFail ?? "") : tr?.lastFail.map(Self.isDownload) ?? true ? .stopped : .other)
         }
+    }
+
+    static func isDownload(_ f: String) -> Bool {
+        f.range(of: "^(download failed|npm ci |hyperframes browser ensure failed|Chromium headless shell .* did not install)", options: .regularExpression) != nil
     }
 
     /// The message of a step that failed. A download that stopped names its part and says what to do. (The log keeps the
@@ -509,16 +644,19 @@ public final class SetupEngine {
     static func failText(fail: String?, warn: String?, activity: String, code: Int32) -> String {
         let part = activity.isEmpty ? "" : " of “\(activity)”"
         if let f = fail {
-            let isDownload = f.range(of: "^(download failed|npm ci |hyperframes browser ensure failed|Chromium headless shell .* did not install)", options: .regularExpression) != nil
-            return isDownload ? "The download\(part) stopped. Check your internet connection, then try again." : f
+            if isDownload(f) { return "The download\(part) stopped. Check your internet connection, then try again." }
+            if f.contains("code expired") || f.contains("pairing did not finish") { return "The code is too old now. Try again." }
+            if f.contains("denied") { return "This Mac was not approved. Try again." }
+            // The words of the installer are for the log. The page says it in simple words.
+            return f.range(of: "[/$<>{]|run:|reelcreator|isolated|checksum", options: .regularExpression) != nil ? "This part stopped. Try again." : f
         }
-        return warn ?? "The installation\(part) stopped (code \(code)). Check your internet connection, then try again."
+        return warn ?? "The download\(part) stopped. Check your internet connection, then try again."
     }
 
     /// Error text for the screen and the log: the home folder becomes "~", and the text stays short.
     static func scrub(_ s: String) -> String {
         var t = s.replacingOccurrences(of: NSHomeDirectory(), with: "~")
-        t = t.replacingOccurrences(of: "rc_at_[A-Za-z0-9_-]+", with: "rc_at_…", options: .regularExpression)
+        t = t.replacingOccurrences(of: "rc_(at|ml)_[A-Za-z0-9_-]+", with: "rc_$1_…", options: .regularExpression)
         return String(t.prefix(400))
     }
 }

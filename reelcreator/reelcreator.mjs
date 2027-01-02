@@ -6,6 +6,7 @@
 //   reelcreator doctor [--json]
 //   reelcreator unpair
 //   reelcreator logs [-f]
+//   reelcreator claude-ready
 
 // node:sqlite prints an ExperimentalWarning on Node 22; the LaunchAgent passes --disable-warning too.
 const emit = process.emitWarning;
@@ -23,6 +24,7 @@ const HELP = `reelcreator — Create Viral Reels Mac agent
   reelcreator doctor [--json]                                         check the local toolchain and the server
   reelcreator unpair                                                  remove this Mac from the server and forget the keys
   reelcreator logs [-f]                                               show (or follow) the agent log
+  reelcreator claude-ready                                            sign in to Claude on this Mac when necessary, then ask Claude one time
 `;
 
 function parseArgs(argv) {
@@ -53,14 +55,17 @@ async function main() {
   switch (cmd) {
     case 'pair': {
       if (!o.server || o.server === true) { console.error('usage: reelcreator pair --server <url> [--name "Studio Mac"]'); return 2; }
-      const { pair } = await import('./lib/pair.mjs');
+      const { pair, LinkError } = await import('./lib/pair.mjs');
+      // The code comes on stdin: a command line is visible to other users of this Mac.
+      const linkCode = o['link-stdin'] ? (await import('node:fs')).readFileSync(0, 'utf8').trim() : '';
       const db = new Store(P.dbFile);
       try {
-        await pair({ server: o.server, name: typeof o.name === 'string' ? o.name : undefined, force: !!o.force },
+        await pair({ server: o.server, name: typeof o.name === 'string' ? o.name : undefined, force: !!o.force, linkCode },
           { db, openUrl: o['no-open'] || process.env.RC_NO_OPEN === '1' ? false : undefined });
         return 0;
-      } catch (e) { console.error(`  ✗ ${e.message}`); return 1; } finally { db.close(); }
+      } catch (e) { console.error(`  ✗ ${e.message}`); return e instanceof LinkError ? 3 : 1; } finally { db.close(); }
     }
+    case 'claude-ready': return (await import('./lib/claude-ready.mjs')).claudeReady(P, tunables());
     case 'run': {
       const { Agent, NotPairedError } = await import('./lib/agent.mjs');
       const agent = new Agent();

@@ -16,6 +16,7 @@ const pinned = (fs.readFileSync(SETUP, 'utf8').match(/^NODE_VERSION="([^"]+)"/m)
 const FAKE = `import fs from 'node:fs'; import path from 'node:path'; import { DatabaseSync } from 'node:sqlite';
 const a = process.argv.slice(2); const root = process.env.CVR_ROOT;
 fs.appendFileSync(path.join(root, 'calls.log'), a.join(' ') + '\\n');
+if (a.includes('--link-stdin')) { const c = fs.readFileSync(0, 'utf8'); fs.writeFileSync(path.join(root, 'stdin.log'), c); if (c.endsWith('OLD')) process.exit(3); }
 if (a[0] === 'pair') {
   const server = a[a.indexOf('--server') + 1];
   console.log('\\n  Pairing code:  WDJB-MJHT\\n  Approve it at: ' + server + '/#/agents/pair?code=WDJB-MJHT\\n');
@@ -62,5 +63,13 @@ test('setup.sh connect: Node and the agent code, the pairing code, no LaunchAgen
       fs.rmSync(path.join(root, 'reelcreator-state'), { recursive: true });
       r = run(['--server', 'http://127.0.0.1:9']); assert.equal(r.status, 0, r.stderr);
       assert.equal(calls()[1], 'pair --server http://127.0.0.1:9');
+
+      // the line of a link: the code goes on stdin, not to the arguments and not to the output
+      fs.rmSync(path.join(root, 'reelcreator-state'), { recursive: true });
+      r = run(['--server', 'http://127.0.0.1:9'], { CVR_LINK_CODE: 'rc_ml_OLD' }); assert.notEqual(r.status, 0);
+      assert.match(r.stderr, /The link does not work now\. Make a new link on your phone\./);
+      r = run(['--server', 'http://127.0.0.1:9'], { CVR_LINK_CODE: 'rc_ml_GOOD' }); assert.equal(r.status, 0, r.stderr);
+      assert.equal(calls()[3], 'pair --server http://127.0.0.1:9 --link-stdin'); assert.equal(fs.readFileSync(path.join(root, 'stdin.log'), 'utf8'), 'rc_ml_GOOD');
+      assert.doesNotMatch(r.stdout + r.stderr, /rc_ml_/);
     } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
   });

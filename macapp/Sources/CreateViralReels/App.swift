@@ -21,6 +21,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
     var stateLine: NSMenuItem!
     var secondLine: NSMenuItem!
     var updateItem: NSMenuItem!
+    var claudeItem: NSMenuItem!
     var loginItem: NSMenuItem!
     var timers: [Timer] = []
     var testEnv: [String: String] { env.hooks }      // empty in a release build and with the live hook
@@ -64,7 +65,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         browser = Browser(env: env, engine: engine, log: log, resources: res)
         browser.onStateChange = { [weak self] in self?.writeTestState() }
         engine.onChange = { [weak self] in AppDelegate.onMain { self?.browser.setupChanged(); self?.applyState() } }
-        engine.onRefresh = { [weak self] in AppDelegate.onMain { self?.applyState() } }
+        engine.onRefresh = { [weak self] in AppDelegate.onMain { self?.browser.setupRefreshed(); self?.applyState() } }
         buildStatusItem()
         engine.refresh { [weak self] in AppDelegate.onMain { self?.firstPage() } }
 
@@ -87,13 +88,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         if wantSetup { browser.showSetup() } else { browser.showPanel() }
         browser.show(activate: testEnv["CVR_APP_NO_ACTIVATE"] != "1")
         browser.probeAuth()
+        engine.takeLink()
         engine.refreshManifest()
         timers.append(Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in self?.refreshStatus() })
         // The network came back, or the Mac woke up: the app recovers without a click.
         pathMonitor.pathUpdateHandler = { [weak self] p in let now = p.status == .satisfied; DispatchQueue.main.async { self?.networkChanged(now) } }
         pathMonitor.start(queue: DispatchQueue(label: "cvr.net"))
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
-            self?.log.write("app: the Mac woke up"); self?.browser.recover(); self?.refreshStatus()
+            self?.log.write("app: the Mac woke up"); self?.browser.recover(); self?.engine.networkBack(); self?.refreshStatus()
         }
         if canNotify { UNUserNotificationCenter.current().delegate = self }
         timers.append(Timer.scheduledTimer(withTimeInterval: 6 * 3600, repeats: true) { [weak self] _ in self?.engine.refreshManifest() })
@@ -102,15 +104,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         if env.isTestHome { testDriver = TestDriver(app: self) }
     }
 
+    /// The install line of a link opens an app that runs already: show the setup, which starts by itself.
+    func applicationDidBecomeActive(_ n: Notification) { takeLink() }
+    private func takeLink() {
+        guard FileManager.default.fileExists(atPath: env.linkFile.path) else { return }
+        engine.takeLink()
+        browser?.showSetup()        // a Mac that is connected says so there
+    }
+
     func networkChanged(_ now: Bool) {
         let was = online
         online = now
-        if now && !was { log.write("app: the network is back"); browser.recover() }
+        if now && !was { log.write("app: the network is back"); browser.recover(); engine.networkBack() }
         writeTestState()
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
-    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool { browser.show(); return true }
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool { takeLink(); browser.show(); return true }
 
     /// Quit stops only what the app itself runs (a setup step). The agent is a LaunchAgent of the user: it continues.
     /// The engine stops on its own queue and the main thread does not wait for it. After 5 seconds the app quits in any case.
@@ -155,7 +165,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         m.addItem(.separator())
         m.addItem(item("Open Create Viral Reels", #selector(openMain)))
         m.addItem(item("Setup of this Mac…", #selector(openSetup)))
-        updateItem = item("Update the agent on this Mac…", #selector(updateAgent)); updateItem.isHidden = true
+        claudeItem = item("Sign in to Claude…", #selector(openSetup)); claudeItem.isHidden = true
+        m.addItem(claudeItem)
+        updateItem = item("Update this Mac…", #selector(updateAgent)); updateItem.isHidden = true
         m.addItem(updateItem)
         m.addItem(.separator())
         loginItem = item("Start at login", #selector(toggleLogin))
@@ -189,6 +201,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         secondLine?.title = st.secondLine ?? ""
         secondLine?.isHidden = st.secondLine == nil
         updateItem?.isHidden = !st.offersUpdate
+        claudeItem?.isHidden = !s.view.claudeOut
         loginItem?.state = loginOn ? .on : .off
         if changed { browser?.setupChanged() }      // the setup page shows the same state
         writeTestState()
@@ -258,8 +271,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
 
     @objc func updateAgent() {
         let a = NSAlert()
-        a.messageText = "Update the agent on this Mac?"
-        a.informativeText = "The app gets the new agent and reel engine from the server. The Mac stays connected. A reel that renders now starts again after the update."
+        a.messageText = "Update this Mac?"
+        a.informativeText = "The app gets the new tools. The Mac stays connected. A reel in work starts again after the update."
         a.addButton(withTitle: "Update now"); a.addButton(withTitle: "Later")
         if a.runModal() == .alertFirstButtonReturn { engine.updateAgent(); browser.openSetup(nil) }
     }

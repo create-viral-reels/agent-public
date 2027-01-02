@@ -1,11 +1,11 @@
 (function () {
   'use strict';
   var q = new URLSearchParams(location.search);
-  if (q.get('why')) document.getElementById('why').textContent = q.get('why').slice(0, 200);
-  if (q.get('kind') === 'server') {
-    document.getElementById('title').textContent = 'The server did not answer';
-    document.getElementById('msg').textContent = 'Create Viral Reels has a problem now. Wait a minute, then try again.';
-  }
+  // `why` (the text of macOS) stays in the address for a look by hand. The page says it in simple words.
+  var W = window.cvrWords[q.get('lang') === 'hi' ? 'hi' : 'en'], srv = q.get('kind') === 'server';
+  document.documentElement.lang = q.get('lang') === 'hi' ? 'hi' : 'en';
+  [['title', srv ? W.srvH : W.noLoadH], ['msg', srv ? W.srvP : W.noLoadP], ['again', W.again], ['setup', W.setupB], ['more', W.noLoadS]]
+    .forEach(function (x) { document.getElementById(x[0]).textContent = x[1]; });
   document.addEventListener('click', function (e) {
     var b = e.target.closest('[data-act]');
     if (b) try { window.webkit.messageHandlers.cvr.postMessage({ action: b.getAttribute('data-act') }); } catch (err) { /* opened in a browser */ }

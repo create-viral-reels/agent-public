@@ -13,6 +13,7 @@ import { fetchCapped } from './reel_edit.mjs';
 import { cacheDir, faceTool, freeBytes, fromCache, isDiskFull, keepInCache, needDisk, runFace, stop } from './face_common.mjs';
 import { cloneFile, cloneTree } from './quality.mjs';
 import { MUSIC_MOODS } from './modules.mjs';
+import { noAt } from './render.mjs';
 
 const NAME = 'reel';
 const MAX_CLIP = 1024 ** 3;
@@ -152,7 +153,7 @@ export function facePrompt(a, { styleRel = null, kit = '', notes = '', graphicsO
     `- Keep one scene for each shot, with its id and its times. Do not set a full-screen background in a shot that shows the face full screen.`,
     graphicsOnly ? '- This reel has no face: the graphics carry it. Use the full graphic area.' : '',
     `Language of the text on screen: ${a.lang === 'hinglish' ? 'Hinglish (Hindi in Roman letters)' : a.lang === 'hi' ? 'Hindi' : 'the language of the speaker'}.`,
-    a.brand && a.brand.handle ? `The handle of the creator is @${a.brand.handle}. Show it small in the last shot.` : '',
+    a.brand && a.brand.handle ? `The name of the creator is ${a.brand.handle}. Show it small in the last shot, with no "at" sign before it.` : '',
     notes ? `Notes of the user (follow them when they do not break a rule above):\n"""\n${notes.replace(/"""/g, '"')}\n"""` : '',
     kit ? `${kit}` : '',
     ...extra,
@@ -186,7 +187,7 @@ export function applyTuning(proj, { moodChosen = false } = {}) {
 export function readPost(proj) {
   const j = readJson(path.join(proj, 'post.json'));
   if (!j || typeof j !== 'object') return null;
-  const caption = typeof j.caption === 'string' ? j.caption.trim().slice(0, 4000) : '';
+  const caption = typeof j.caption === 'string' ? noAt(j.caption.trim()).slice(0, 4000) : '';
   const hashtags = (Array.isArray(j.hashtags) ? j.hashtags : []).filter((t) => typeof t === 'string').map((t) => t.replace(/[\s#]+/g, '').slice(0, 79)).filter(Boolean).slice(0, 30);
   return caption || hashtags.length ? { caption, hashtags } : null;
 }

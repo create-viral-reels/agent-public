@@ -82,7 +82,7 @@ test('studioPrompt: template files, project folder, handle, timing, no vendor na
     assert.match(p, /styles\/aurora-glass\/STYLE\.md/);
     assert.match(p, /styles\/aurora-glass\/demo\/scenes\/index\.js/);
     assert.match(p, /videos\/reel/);
-    assert.match(p, /@mycreator/);
+    assert.match(p, /show the name mycreator/); assert.doesNotMatch(p, /@/);
     assert.match(p, /stills videos\/reel/);
     assert.doesNotMatch(p, OLD_VENDOR);
   }

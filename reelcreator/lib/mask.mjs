@@ -7,7 +7,7 @@ const SHAPES = [
   [/sk_[A-Za-z0-9]{6,}/g, '***'],
   [/\b[a-f0-9]{32}\b/gi, '***'],
   [/(Bearer\s+)[^\s"',;}]+/gi, '$1***'],
-  [/rc_at_[A-Za-z0-9_-]+/g, '***'],
+  [/rc_(?:at|ml)_[A-Za-z0-9_-]+/g, '***'],   // the token of this Mac, the code of an install line
 ];
 
 const exact = new Map();   // value -> refcount

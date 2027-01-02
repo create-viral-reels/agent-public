@@ -84,7 +84,7 @@ export class Agent {
 
   async helloBody() {
     if (!this.caps) this.caps = await collectCaps(this.P);
-    if (!this.claude) this.claude = await authStatus(this.P);
+    if (!this.claude) this.claude = this.noteClaude(await authStatus(this.P));
     const { loggedIn, email, subscriptionType, checkedAt } = this.claude;
     return {
       ...this.caps,
@@ -115,7 +115,14 @@ export class Agent {
       .finally(() => { this.helloAgain = null; });
   }
 
+  /** For the Mac app: "1:<ms>" = signed in to Claude, "0:<ms>" = not. A look that failed says nothing. */
+  noteClaude(st) {
+    if (!st.error) try { this.db.setSetting('claude_signed_in', `${st.loggedIn ? 1 : 0}:${Date.parse(st.checkedAt) || Date.now()}`); } catch { /* closed */ }
+    return st;
+  }
+
   setClaude(st) {
+    this.noteClaude(st);
     const prev = this.claude;
     this.claude = st;
     const changed = !prev || prev.loggedIn !== st.loggedIn || prev.email !== st.email || prev.subscriptionType !== st.subscriptionType;
@@ -132,11 +139,14 @@ export class Agent {
     for (const id of ids || []) this.runner.cancel(id);
   }
 
+  /** The time of the last sign-in with `reelcreator claude-ready` (the Mac app), so that the phone sees it in seconds. */
+  markTime() { try { return fs.statSync(this.P.claudeMark).mtimeMs; } catch { return 0; } }
+
   async periodic() {
     try {
       this.caps = await collectCaps(this.P);
       const st = await authStatus(this.P);
-      this.claude = st;
+      this.claude = this.noteClaude(st);
       const body = await this.helloBody();
       if (capsHash(body) !== this.db.getSetting('last_hello_hash')) this.applyCancel(await this.hello());
     } catch (e) {
@@ -183,6 +193,8 @@ export class Agent {
     await this.runner.recover(cancel);
     this.started = true;
     this.timers.push(setInterval(() => this.periodic(), this.t.statusEveryMs));
+    this.claudeMarkAt = this.markTime();
+    this.timers.push(setInterval(() => { const m = this.markTime(); if (m !== this.claudeMarkAt) { this.claudeMarkAt = m; this.periodic(); } }, 5000));
     this.timers.push(setInterval(() => {
       try { this.db.pruneJti(); this.db.pruneOutbox(Date.now() - 3600_000); this.runner.sweepWorkDirs(); } catch { /* closing */ }
     }, this.t.pruneEveryMs));
