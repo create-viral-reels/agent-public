@@ -2,7 +2,9 @@
 """The app with the REAL server code: a link connects the Mac, the real agent talks to the real API, Claude is the last step, and
 the new pages of the panel work in the window of the app. No download, no real Claude, no LaunchAgent, no Keychain.
 
-    CVR_SAAS_DIR=<SaaS checkout> CVR_PYTHON=<python of its API> CVR_NODE=<folder of Node 22.24.0> python3 test_real.py [link] [pages] [--shots DIR]
+    CVR_SAAS_DIR=<SaaS checkout> CVR_PYTHON=<python of its API> CVR_NODE=<folder of Node 22.24.0> python3 test_real.py [link] [pages] [again] [--shots DIR]
+
+again: the server gets a new, empty database at the same address (it needs RC_TEST_DATABASE_URL, a local Postgres of this test).
 """
 import plistlib, re, shutil
 from harness import *
@@ -10,7 +12,7 @@ from harness import *
 SAAS, PY, NODE = os.environ['CVR_SAAS_DIR'], os.environ['CVR_PYTHON'], os.environ['CVR_NODE']
 AGENT = os.path.dirname(MACAPP)
 argv = sys.argv[1:]; SHOTS = argv[argv.index('--shots') + 1] if '--shots' in argv else ''
-CASES = [a for a in argv if a in ('link', 'pages')] or ['link', 'pages']
+CASES = [a for a in argv if a in ('link', 'pages', 'again')] or ['link', 'pages']
 if SHOTS: os.makedirs(SHOTS, exist_ok=True)
 # The proof before the start: this is the test build, with its own bundle id. A release build has no test home.
 info = plistlib.load(open(os.path.join(os.path.dirname(os.path.dirname(APP_BIN)), 'Info.plist'), 'rb'))
@@ -23,7 +25,9 @@ def bundle(folder):
     shutil.copytree(os.path.join(AGENT, 'reelcreator'), os.path.join(ag, 'reelcreator'), ignore=shutil.ignore_patterns('test', 'node_modules'))
     real = open(os.path.join(AGENT, 'setup.sh')).read(); line = "'  CVR_ROOT=\"$ROOT\" \\'"
     assert real.count(line) == 1
-    open(os.path.join(ag, 'setup-real.sh'), 'w').write(real.replace(line, "'  CVR_ROOT=\"$ROOT\" RC_KEYSTORE_DIR=\"$HOME/test-keys\" RC_LOGIN_BROWSER=\"$HOME/browser\" RC_STATUS_EVERY_MS=3000 \\'"))
+    ask = 'iso env CVR_ROOT="$ROOT" '; assert real.count(ask) == 1      # the keys of the test are files: never the Keychain
+    real = real.replace(ask, ask + 'RC_KEYSTORE_DIR="$HOME/test-keys" ')
+    open(os.path.join(ag, 'setup-real.sh'), 'w').write(real.replace(line, "'  CVR_ROOT=\"$ROOT\" RC_KEYSTORE_DIR=\"$HOME/test-keys\" RC_UNKNOWN_RETRY_MS=3000 RC_LOGIN_BROWSER=\"$HOME/browser\" RC_STATUS_EVERY_MS=3000 \\'"))
     shutil.copy(os.path.join(HERE, 'real-setup.sh'), os.path.join(ag, 'setup.sh')); shutil.copy(os.path.join(HERE, 'stub-setup.sh'), ag)
     shutil.copy(os.path.join(AGENT, 'reelcreator', 'test', 'fixtures', 'fake-claude.mjs'), ag)
     open(os.path.join(st, 'engine', 'cli.mjs'), 'w').write('// stub\n'); open(os.path.join(st, 'VERSION'), 'w').write('agent aaa, engine bbb\n')
@@ -157,6 +161,78 @@ try:
         check('L9', 'a used link: the page says what to do', 'does not work now' in text(b) and 'new link on your phone' in text(b)); b.quit()
         check('L0', 'no key of this test is in the Keychain: it is a file', os.path.exists(os.path.join(h, 'test-keys')))
         s.close(); sites.remove(s)
+
+    if 'again' in CASES:
+        base = os.environ['RC_TEST_DATABASE_URL']; assert '127.0.0.1' in base
+        def pg(code):
+            return subprocess.run([PY, '-c', "import asyncio,asyncpg,json,os,sys\nB=os.environ['RC_TEST_DATABASE_URL'].replace('+asyncpg','')\nasync def c(db=None):\n  return await asyncpg.connect(B if db is None else B.rsplit('/',1)[0]+'/'+db)\nasync def main():\n" + code + "\nasyncio.run(main())"], capture_output=True, text=True, check=True).stdout.strip()
+        names = lambda: set(json.loads(pg("  k=await c(); print(json.dumps([r[0] for r in await k.fetch('select datname from pg_database')]))")))
+        had = names(); s = Site(tmp, inst, '--new'); sites.append(s); db = (names() - had).pop()
+        ACC = {'email': 'new@example.test', 'password': 'correct horse battery', 'name': 'Owner', 'orgName': 'Brand'}
+        def empty():
+            """The server is installed again: the same address, an empty database, then a new account."""
+            pg(f"  k=await c('{db}'); t=[r[0] for r in await k.fetch(\"select tablename from pg_tables where schemaname='public' and tablename<>'alembic_version'\")]; await k.execute('TRUNCATE '+','.join('\"'+x+'\"' for x in t)+' CASCADE')")
+            s.cookie = ''; s.api('POST', '/api/auth/setup', ACC)
+        def macs():
+            d = s.api('GET', '/api/agents'); return d.get('agents', d) if isinstance(d, dict) else d
+        def setting(k):
+            r = sqlite3.connect('file:' + db_of(h) + '?mode=ro', uri=True).execute('SELECT value FROM settings WHERE key=?', (k,)).fetchone(); return r and r[0]
+        def sign_in():
+            a.native('home'); a.wait_js("return location.protocol==='http:'&&!!window.CVRPanel", 30, 'the panel')
+            a.js(f"window.__in=0;fetch('/api/auth/login',{{method:'POST',headers:{{'X-CVR':'1','Content-Type':'application/json'}},body:{json.dumps(json.dumps({'email': ACC['email'], 'password': ACC['password']}))}}}).then(function(r){{window.__in=r.status}});return 1")
+            a.wait_js('return window.__in===200', 15, 'the sign-in')
+        lines = lambda f: open(os.path.join(h, f)).read().splitlines() if os.path.exists(os.path.join(h, f)) else []
+        st = lambda sid, v: next(x for x in v['setup']['steps'] if x['id'] == sid)
+        s.api('POST', '/api/auth/setup', ACC)
+        h = test_home(s.url); homes.append(h); open(os.path.join(h, 'stub-speed'), 'w').write('0')
+        ad = os.path.join(h, 'Library', 'Application Support', 'CreateViralReelsApp'); os.makedirs(ad); link = os.path.join(ad, 'link-code')
+        def put_link():
+            open(link, 'w').write(s.api('POST', '/api/agents/pair-link', {})['code'] + '\n')
+        put_link(); store = new_store(); a = app_for(h, s.url, CVR_APP_TEST_STORE=store); apps.append(a); screen(a, 'claude', 90)
+        fc = os.path.join(h, 'fake-claude'); json.dump({'loggedIn': True, 'email': 'creator@example.com', 'subscriptionType': 'pro'}, open(os.path.join(fc, 'auth.json'), 'w'))
+        a.click('start', 'claude'); a.wait(lambda x: x['setup']['complete'], 60, 'the first setup is complete'); first = setting('agent_id')
+        check('A0', 'the Mac works with the first server', bool(poll(lambda: [m for m in macs() if m['online']])) and a.state()['menu'] == 'Connected', str(a.state()['menu'])); a.quit()
+        installs = len(lines('stub-setup.log')); runs = len(lines('real-connect.log')); setup_before = json.load(open(os.path.join(ad, 'setup.json')))
+
+        # 1. the exact case: a new database, the app opens, the user is signed in, one button
+        empty(); poll(lambda: setting('unknown_at'), 40)
+        check('A1', 'the agent says that the server does not know this Mac, and keeps its pairing', bool(setting('unknown_at')) and setting('agent_id') == first and not setting('revoked_at'))
+        a.launch(); sign_in(); a.quit(); a.launch()
+        a.wait(lambda x: x['page'] == 'setup' and x['setup'].get('signedIn'), 30, 'the app opens on the setup'); v = a.state()
+        check('A2', 'the step "Connect this Mac" is not done, the rest is done, and it is not 100%', st('connect', v)['status'] == 'pending' and st('connect', v)['enabled'] and st('tools', v)['status'] == 'done' and st('voice', v)['status'] == 'done' and v['setup']['overallPercent'] < 100 and not v['setup']['complete'], json.dumps(v['setup'])[:600])
+        check('A2', 'the menu says it too, and not "Offline"', v['menu'] == 'Connect this Mac again' and v['mac']['state'] == 'setup' and not v['setup']['update'], v['menu'])
+        for lang in ('en', 'hi'):
+            if lang == 'hi': a.js("document.getElementById('langbtn').click();return 1"); time.sleep(0.5)
+            for w, hh in ((720, 520), (1280, 820)):
+                a.native(f'frame 40 40 {w} {hh}'); time.sleep(0.5); shot(a, f'again-1-{lang}-{w}'); t = text(a).replace(ACC['email'], '')      # the sign-in of the user is in the last line of the page
+                z = a.js("var b=[].slice.call(document.querySelectorAll('#root button')).filter(function(x){return x.offsetParent&&!x.disabled});var r=b[0]&&b[0].getBoundingClientRect();return {n:b.length,act:b[0]&&b[0].dataset.act+' '+b[0].dataset.step,wide:document.documentElement.scrollWidth<=innerWidth+1,h:document.querySelector('h1').innerText,seen:!!r&&r.bottom<=innerHeight}")
+                want = {'en': 'Connect this Mac again', 'hi': 'यह Mac फिर से जोड़ें'}[lang]
+                check('A3', f'{lang} at {w}: a true title and one button', z['h'] == want and z['n'] == 1 and z['act'] == 'start connect' and z['wide'] and z['seen'] and not re.search(r'offline|ऑफ़लाइन|100%|@|internet', t, re.I), str(z) + t[:300])
+        a.js("document.getElementById('langbtn').click();return 1"); time.sleep(0.5)
+        a.click('start', 'connect'); a.wait(lambda x: x['setup']['complete'] and not x['setup']['busy'], 60, 'one click connects it'); shot(a, 'again-2-connected')
+        on = poll(lambda: [m for m in macs() if m['online']]); v = a.state()
+        check('A4', 'one click: the new server has this Mac, and its hello is accepted', bool(on) and len(macs()) == 1 and on[0]['id'] == setting('agent_id') != first and on[0]['claude']['loggedIn'] and not setting('unknown_at'), str(macs())[:300])
+        a.wait(lambda x: x['menu'] == 'Connected', 15, 'the menu says Connected')
+        check('A4', 'no code to approve, no new download, no new Claude sign-in', lines('real-connect.log')[runs:] == [f'connect --server {s.url} link=yes'] and len(lines('stub-setup.log')) == installs and json.load(open(os.path.join(ad, 'setup.json')))['claude'] == setup_before['claude'] and v['setup']['overallPercent'] == 100, str(lines('real-connect.log')))
+
+        # 2. an agent from before app 1.0.7 says nothing: the app asks the server
+        second = setting('agent_id'); a.quit(); pid = int(open(os.path.join(h, 'fake-agent.pid')).read()); os.kill(pid, signal.SIGTERM); time.sleep(2); empty()
+        old = str(int((time.time() - 900) * 1000)); sql(h, "UPDATE settings SET value=? WHERE key='last_poll_at'", (old,)); sql(h, "UPDATE settings SET value='2026-12-01T10:00:00.000Z' WHERE key='paired_at'")
+        check('A5', 'the old agent wrote nothing', not setting('unknown_at')); a.launch()
+        a.wait(lambda x: x['menu'] == 'Connect this Mac again' and x['page'] == 'setup', 30, 'the app found it out'); check('A5', 'with an old agent the app finds it out', True)
+        check('A5', 'the sign-in of the old database is over: the page asks for it first', a.wait(lambda x: x['setup'].get('signedIn') is False and x['setup']['next'] == 'signin', 20, 'sign in first') is not None)
+
+        # 3. the install line with a code helps too: no sign-in, no click
+        put_link(); a.native('setup'); a.quit(); a.launch()
+        a.wait(lambda x: setting('agent_id') != second and not x['setup']['busy'], 60, 'the link connects this Mac'); third = setting('agent_id')
+        check('A6', 'an install line with a code connects it, and the code is gone', bool(poll(lambda: [m['id'] for m in macs() if m['online']] == [third])) and not os.path.exists(link), str(macs())[:200])
+        put_link(); code = open(link).read().strip(); a.quit(); a.launch(); poll(lambda: not os.path.exists(link), 20); time.sleep(1)
+        check('A6', 'a good connection stays when a link comes, and the code is not used', setting('agent_id') == third and s.api('POST', '/api/mac-link', {'code': code})['state'] == 'ready' and len(macs()) == 1)
+
+        # 4. no clear answer: nothing changes
+        empty(); poll(lambda: setting('unknown_at'), 40); a.native('home'); sign_in(); a.native('setup'); a.wait(lambda x: x['setup'].get('signedIn') and x['setup'].get('again'), 30, 'again'); s.close(); sites.remove(s)
+        a.click('start', 'connect'); a.wait(lambda x: st('connect', x)['status'] == 'failed', 60, 'the step stops')
+        check('A7', 'no server: the old pairing stays, and the page says it', setting('agent_id') == third and 'cannot reach the server' in text(a), text(a)[:300]); a.quit(); remove_store(store)
 
     if 'pages' in CASES:
         s = Site(tmp, inst, review=True); sites.append(s); P = s.info['projectId']

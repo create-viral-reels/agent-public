@@ -1,5 +1,7 @@
 // setup.sh connect, with the real agent command and the fake server:
 //  - a Mac with a valid pairing stays as it is (no LaunchAgent change, no new pairing),
+//  - a Mac that the server does not know (a fresh database at the same address) connects with one link code. Without a
+//    clear answer of the server the old pairing stays,
 //  - a Mac that the user removed in the web app (revoked_at) pairs again: the old LaunchAgent stops for the pairing
 //    and starts again after it.
 // Also: the server address is compared exactly (http only for localhost and 127.0.0.1).
@@ -63,9 +65,9 @@ test('setup.sh connect: a valid pairing stays; a Mac that was removed in the web
     fs.mkdirSync(path.join(root, 'runtime'), { recursive: true });
     fs.symlinkSync(path.dirname(path.dirname(process.execPath)), path.join(root, 'runtime', 'node'));   // the pinned Node is "already installed"
     // not spawnSync: the fake server lives in this process and must answer
-    const connect = () => new Promise((resolve) => {
+    const connect = (env = {}) => new Promise((resolve) => {
       const c = spawn('bash', [SETUP, 'connect', '--server', S.url, '--name', 'Studio Mac'],
-        { env: { PATH, HOME: tmp, CVR_ROOT: root, CVR_REELCREATOR_SRC: src, CVR_REELCREATOR_LABEL: LABEL, CVR_PAIR_NO_OPEN: '1' } });
+        { env: { ...env, PATH, HOME: tmp, CVR_ROOT: root, CVR_REELCREATOR_SRC: src, CVR_REELCREATOR_LABEL: LABEL, CVR_PAIR_NO_OPEN: '1' } });
       let stdout = '', stderr = '';
       c.stdout.on('data', (d) => { stdout += d; }); c.stderr.on('data', (d) => { stderr += d; });
       c.on('close', (status) => resolve({ status, stdout, stderr }));
@@ -95,16 +97,41 @@ test('setup.sh connect: a valid pairing stays; a Mac that was removed in the web
     assert.equal(S.st.agents.size, 1); assert.equal(setting('agent_id'), first);
     assert.deepEqual(fs.readdirSync(path.join(tmp, 'keys')).map((f) => fs.readFileSync(path.join(tmp, 'keys', f), 'utf8')), keysBefore, 'the keys are the same');
 
+    // 2b. a link code for a Mac with a good pairing, then a server with an error: nothing changes
+    const CODE = 'rc_ml_' + 'Ab12'.repeat(8), row = S.st.agents.get(first);
+    S.st.linkCodes = new Set([CODE]);
+    r = await connect({ CVR_LINK_CODE: CODE });
+    assert.match(r.stdout, /already paired/); assert.ok(S.st.linkCodes.has(CODE));
+    S.st.failRules.push({ match: (q) => /\/known$/.test(q.url || q.path || ''), status: 500, body: { error: { type: 'internal', message: 'x' } }, times: 1 });
+    S.st.agents.clear();
+    r = await connect({ CVR_LINK_CODE: CODE });
+    assert.equal(r.status, 0); assert.match(r.stdout, /already paired[\s\S]*no clear answer/);
+    assert.equal(setting('agent_id'), first); assert.deepEqual(changes(), []);
+
+    // 2c. the server does not know this Mac. A dead link: the old pairing stays and its agent runs again
+    const uid0 = process.getuid(), cycle = [`launchctl bootout gui/${uid0}/${LABEL}`, `launchctl enable gui/${uid0}/${LABEL}`, `launchctl bootstrap gui/${uid0} ${plist}`];
+    r = await connect({ CVR_LINK_CODE: 'rc_ml_' + 'x'.repeat(32) });
+    assert.notEqual(r.status, 0); assert.match(r.stderr, /link does not work now/);
+    assert.equal(setting('agent_id'), first); assert.deepEqual(changes(), cycle); assert.ok(fs.existsSync(loaded));
+    // the good link: connected, with no code to approve
+    fs.rmSync(log);
+    r = await connect({ CVR_LINK_CODE: CODE });
+    assert.equal(r.status, 0, r.stderr + r.stdout);
+    const again = setting('agent_id');
+    assert.notEqual(again, first); assert.match(r.stdout, new RegExp(`does not know this Mac[\\s\\S]*paired \\(agent ${again}\\)`)); assert.doesNotMatch(r.stdout + r.stderr, /Pairing code|rc_ml_/);
+    assert.deepEqual([...S.st.agents.keys()], [again]); assert.deepEqual(changes(), cycle); assert.ok(fs.existsSync(loaded));
+    fs.rmSync(log); S.st.linkCodes = null; S.st.agents.set(first, row);
+
     // 3. the user removed the Mac in the web app: the agent wrote revoked_at
     { const db = new DatabaseSync(dbFile); db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').run('revoked_at', String(Date.now())); db.close(); }
     r = await connect();
     assert.equal(r.status, 0, r.stderr + r.stdout);
     assert.match(r.stdout, /Pairing code:/);
     const second = setting('agent_id');
-    assert.notEqual(second, first);
+    assert.ok(![first, again].includes(second));
     assert.match(r.stdout, new RegExp(`paired \\(agent ${second}\\)`));
     assert.equal(setting('revoked_at'), undefined);
-    assert.equal(S.st.agents.size, 2);
+    assert.equal(S.st.agents.size, 3);
     const uid = process.getuid();
     assert.deepEqual(changes(), [`launchctl bootout gui/${uid}/${LABEL}`, `launchctl enable gui/${uid}/${LABEL}`, `launchctl bootstrap gui/${uid} ${plist}`]);
     assert.ok(fs.existsSync(loaded), 'the agent runs again');

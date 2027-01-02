@@ -304,8 +304,8 @@ final class Browser: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessa
         if authCount % versionEvery == 0 { checkPanelVersion() }
     }
 
-    /// Asks the server "who am I" with the cookies of the web view. The cookies never go to a log or a file of the app.
-    func probeAuth() {
+    /// A request with the sign-in of the window. The cookies never go to a log or a file of the app.
+    private func signed(_ path: String, _ done: @escaping (URLRequest, URLSession) -> Void) {
         let host = env.server.host ?? ""
         webView.configuration.websiteDataStore.httpCookieStore.getAllCookies { [weak self] all in
             guard let self else { return }
@@ -313,13 +313,35 @@ final class Browser: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessa
                 let d = c.domain.hasPrefix(".") ? String(c.domain.dropFirst()) : c.domain
                 return host == d || host.hasSuffix("." + d)
             }
-            var req = URLRequest(url: self.env.serverURL("/api/auth/me"))
+            var req = URLRequest(url: self.env.serverURL(path))
             req.timeoutInterval = 10
             req.cachePolicy = .reloadIgnoringLocalCacheData
             for (k, v) in HTTPCookie.requestHeaderFields(with: mine) { req.setValue(v, forHTTPHeaderField: k) }
             let cfg = URLSessionConfiguration.ephemeral
             cfg.httpCookieStorage = nil; cfg.httpShouldSetCookies = false
-            URLSession(configuration: cfg).dataTask(with: req) { data, resp, _ in
+            done(req, URLSession(configuration: cfg))
+        }
+    }
+
+    /// The button "Connect this Mac": a one-time code for this Mac, or nil. The code goes only to the installer.
+    func makeLink(_ done: @escaping (String?) -> Void) {
+        signed("/api/agents/pair-link") { req, session in
+            var r = req
+            r.httpMethod = "POST"; r.httpBody = Data("{}".utf8); r.timeoutInterval = 15
+            r.setValue("application/json", forHTTPHeaderField: "Content-Type"); r.setValue("1", forHTTPHeaderField: "X-CVR")
+            r.setValue(self.env.serverOrigin, forHTTPHeaderField: "Origin")
+            session.dataTask(with: r) { d, resp, _ in
+                let o = (resp as? HTTPURLResponse).flatMap { (200...201).contains($0.statusCode) ? d : nil }.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+                let c = o?["code"] as? String ?? ""
+                done(c.range(of: "^rc_ml_[A-Za-z0-9]{32}$", options: .regularExpression) != nil ? c : nil)
+            }.resume()
+        }
+    }
+
+    /// Asks the server "who am I".
+    func probeAuth() {
+        signed("/api/auth/me") { req, session in
+            session.dataTask(with: req) { data, resp, _ in
                 var ok: Bool? = nil, email = ""
                 if let http = resp as? HTTPURLResponse {
                     if http.statusCode == 200, let data, let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let u = o["user"] as? [String: Any] {

@@ -11,13 +11,14 @@ if args.contains("--self-check") {
     // No window: says that the bundle is complete and what the app sees on this Mac. It writes nothing.
     let res = AppDelegate.resourcesDir()
     // One read of the version of the server, so the state is the same as in the menu bar. --no-server: no network.
-    let s = AgentDetector(env: environment, waitForContent: true).snapshot()
+    var s = AgentDetector(env: environment, waitForContent: true).snapshot()
+    if !args.contains("--no-server") { SetupEngine.addServerAnswer(environment, &s) }
     let st = AgentDetector.status(s, serverBundleVersion: args.contains("--no-server") ? nil : SetupEngine.serverBundleVersion(environment))
     let o: [String: Any] = [
         "version": appVersion, "bundleID": Bundle.main.bundleIdentifier ?? "", "resources": res != nil,
         "server": environment.serverOrigin, "testHome": environment.isTestHome, "liveHook": environment.isLiveHook,
         "agent": ["toolsInstalled": s.toolsInstalled, "agentInstalled": s.agentInstalled, "launchAgentInstalled": s.launchAgentInstalled,
-                  "pairing": s.pairing.rawValue, "connected": s.connected, "launchd": s.launchd.rawValue, "voiceInstalled": s.voiceInstalled,
+                  "pairing": s.pairing.rawValue, "connected": s.connected, "serverForgotThisMac": s.forgotten, "launchd": s.launchd.rawValue, "voiceInstalled": s.voiceInstalled,
                   "menu": st.title, "secondLine": st.secondLine ?? "", "update": st.updateWaits],
     ]
     let d = try! JSONSerialization.data(withJSONObject: o, options: [.prettyPrinted, .sortedKeys])

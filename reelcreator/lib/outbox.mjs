@@ -3,7 +3,8 @@
 // Live-log batches (kind log) are best effort: dropped after LOG_MAX_ATTEMPTS so they never hold up a job's steps,
 // except while a restarting server (5xx/429/408/network) is waited out, up to the window of lib/retry.mjs.
 // A caller can await a row's reply (steps need the signed reply); rows survive a crash and are sent after restart.
-import { HttpError, LeaseLostError, RevokedError } from './http.mjs';
+import { HttpError, LeaseLostError, RevokedError, UnknownAgentError } from './http.mjs';
+import { unknownMs } from './poll.mjs';
 import { isTransient, retryWindowMs } from './retry.mjs';
 import * as L from './log.mjs';
 
@@ -113,7 +114,7 @@ export class Outbox {
         return;
       }
       const attempts = (row.attempts || 0) + 1;
-      this.db.retryLater(row.id, attempts, Date.now() + this.backoff(attempts));
+      this.db.retryLater(row.id, attempts, Date.now() + (e instanceof UnknownAgentError ? unknownMs(this.t) : this.backoff(attempts)));
       if (attempts === 1 || attempts % 10 === 0) L.info('outbox retry', { kind: row.kind, attempts, error: e.message });
     }
   }

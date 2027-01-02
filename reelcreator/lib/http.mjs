@@ -16,6 +16,9 @@ export class NetworkError extends HttpError { constructor(m) { super(0, 'network
 export class LeaseLostError extends HttpError { constructor(m) { super(409, 'lease_lost', m || 'lease lost'); } }
 export class RevokedError extends HttpError { constructor(m) { super(403, 'revoked', m || 'agent revoked'); } }
 export class AgentAuthError extends HttpError { constructor(m) { super(401, 'agent_auth', m || 'agent auth failed', { retryable: true }); } }
+/** The server has no agent with this id: its database is new or older, or the workspace is gone. The pairing stays on this
+ *  Mac, because that database can come back. Only this answer permits a new pairing in place of the old one (pair.mjs). */
+export class UnknownAgentError extends HttpError { constructor(m) { super(401, 'agent_unknown', m || 'the server does not know this Mac', { retryable: true }); } }
 
 export function apiUrl(serverUrl, p) {
   const u = new URL(API_PREFIX + p, serverUrl.replace(/\/+$/, '') + '/');
@@ -49,7 +52,8 @@ export async function postPlain(serverUrl, p, body, { fetchImpl = fetch, timeout
 }
 
 export class Api {
-  /** opts: {serverUrl, agentId, token, priv, serverPublicKey, seen(jti,exp), fetchImpl} */
+  /** opts: {serverUrl, agentId, token, priv, serverPublicKey, seen(jti,exp), fetchImpl, onKnown(bool)}
+   *  onKnown: each answer that says if the server knows this Mac. */
   constructor(opts) {
     Object.assign(this, opts);
     // A caller can pass `fetchImpl: undefined` (unpair does). Object.assign copies that value, so the default goes here.
@@ -82,9 +86,11 @@ export class Api {
       const { type, message } = await readError(res);
       if (res.status === 403 && type === 'revoked') throw new RevokedError(message);
       if (res.status === 409 && type === 'lease_lost') throw new LeaseLostError(message);
+      if (res.status === 401 && type === 'agent_unknown') { this.onKnown?.(false); throw new UnknownAgentError(message); }
       if (res.status === 401) throw new AgentAuthError(message);
       throw new HttpError(res.status, type, message, { retryable: res.status >= 500 || res.status === 429 || res.status === 408 });
     }
+    this.onKnown?.(true);
     let json;
     try { json = await res.json(); } catch { throw new HttpError(res.status, 'bad_reply', 'reply is not JSON', { retryable: true }); }
     if (json && typeof json === 'object' && 'env' in json && 'sig' in json) {

@@ -75,6 +75,14 @@ Not in version 1: "Pause rendering" in the menu (the agent has no pause of its o
 3D styles in the setup (the engine keeps them off), an update of the app from inside the app (the install command
 updates it).
 
+### When the server does not know this Mac
+
+A server with a new database does not know the pairing of this Mac. The agent saves this (`unknown_at`) and keeps the
+pairing, because the old database can come back. An agent from before app 1.0.7 does not save it, so the app asks the server
+itself (`GET /api/agent/v1/known`, no key). The app then shows "Connect this Mac again" with one button. The button gets a
+one-time code with the sign-in of the window, and `setup.sh connect` replaces the pairing only after the answer "unknown".
+Each other answer keeps the old pairing. The tools, the voice and the Claude sign-in stay.
+
 ## Tests
 
 ```bash

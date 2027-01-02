@@ -43,6 +43,7 @@
     if (hi) {
       title = W.title[s.id]; bd = [bd[0], W.badge[s.status]];
       det = s.status === 'running' ? runText(s) : W.detail[s.id][s.status === 'done' ? 1 : 0];
+      if (st.again && s.id === 'connect' && s.status !== 'running') det = W.agD;
       if (err) err = W.k[s.kind] || W.k.other;
     }
     var body = '<p>' + esc(det) + '</p>';
@@ -132,7 +133,8 @@
     root._h = '';
     // the state of this Mac: the same words and the same order as the menu bar
     var mac = st.mac || {}, off = mac.state === 'offline', H = W.head;
-    var head = off ? H ? H.off : ['This Mac is offline', 'Your reels wait. Look at the internet of this Mac.']
+    var head = st.again ? [W.agH, W.agP]
+      : off ? H ? H.off : ['This Mac is offline', 'Your reels wait. Look at the internet of this Mac.']
       : st.existingAgent ? H ? H.conn : ['This Mac is connected', 'Your reels are made on this Mac.']
       : st.complete ? H ? H.ready : ['This Mac is ready', 'It makes your reels. You can go back to your phone.']
       : st.removed ? [W.rmH, W.rmP]
@@ -144,14 +146,16 @@
       (st.updateError ? '<div class="errline" role="alert">' + IC.alert + '<span>' + esc((W.upBad || 'The update did not finish. ') + (hi ? W.k.other : st.updateError)) + '</span></div>' : '') +
       '<div class="row acts"><button type="button" class="btn primary" data-act="update">' + esc(W.upB || 'Update now') + '</button>' +
       '<button type="button" class="btn ghost" data-act="updateLater">' + esc(W.later || 'Later') + '</button></div></section>';
-    if (off) h += '<div class="errline macstate" role="alert">' + IC.alert + '<span>' + esc((W.offline || 'Offline') + (mac.second && !hi ? ' · ' + mac.second : '')) + '</span></div>';
+    if (st.again) { /* the title says it */ }
+    else if (off) h += '<div class="errline macstate" role="alert">' + IC.alert + '<span>' + esc((W.offline || 'Offline') + (mac.second && !hi ? ' · ' + mac.second : '')) + '</span></div>';
     else if (mac.state === 'working' && !st.busy) h += '<div class="okline macstate" role="status">' + IC.check + '<span>' + esc(hi ? W.works : mac.title + (mac.second ? ' · ' + mac.second : '')) + '</span></div>';
     else if (st.existingAgent || st.complete) h += '<div class="okline" role="status">' + IC.check + '<span>' + esc(hi ? (st.existingAgent ? H.conn[0] : W.allDone) : st.existingAgent ? 'This Mac is connected' : 'Setup is complete') + '</span></div>';
     h += '<div class="card pad overall"><div class="top"><b>' + st.overallPercent + '%</b><span class="hint">' +
       esc(progressText(st)) +
       '</span></div><div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="' + st.overallPercent + '"><i data-w="' + st.overallPercent + '"></i></div></div>';
-    h += '<div class="steps">' + st.steps.map(function (s, i) { return stepCard(s, i, st); }).join('') + '</div>';
-    if (st.complete || st.existingAgent) h += '<p class="hint mt16">' + esc(W.keep + ' ' + W.sleep) + '</p>';
+    // Connect again: the card with the one button is the first card, so a small window shows the button.
+    h += '<div class="steps">' + st.steps.filter(function (s) { return !(st.again && s.id === 'signin' && s.status === 'done'); }).map(function (s, i) { return stepCard(s, i, st); }).join('') + '</div>';
+    if (st.complete || (st.existingAgent && !st.again)) h += '<p class="hint mt16">' + esc(W.keep + ' ' + W.sleep) + '</p>';
     h += '<p class="hint mt16">Create Viral Reels for Mac ' + esc(st.appVersion) + ' · ' + esc(st.server) + (st.email ? ' · ' + esc(st.email) : '') + '</p>';
     root.innerHTML = h;
     widths();

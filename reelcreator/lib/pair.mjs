@@ -4,7 +4,7 @@ import { spawn } from 'node:child_process';
 import { AGENT_VERSION } from './config.mjs';
 import { openKeystore, ACCOUNTS } from './keystore.mjs';
 import { newIdentity, identityFromSeed, pairSig, b64decodeAny } from './sign.mjs';
-import { postPlain, HttpError, Api } from './http.mjs';
+import { postPlain, HttpError, UnknownAgentError, Api } from './http.mjs';
 import * as L from './log.mjs';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -29,6 +29,24 @@ export function defaultName() {
 }
 
 /**
+ * Asks the server about the pairing of this Mac, with a signed request that changes nothing.
+ * 'known' | 'unknown' (only the explicit answer "no agent with this id") | 'unclear' (no network, a server error, an older
+ * server, a wrong clock, keys that are not there, a removed Mac).
+ */
+export async function serverKnows(deps, { timeoutMs = 15_000 } = {}) {
+  const s = deps.db.settings();
+  try {
+    const ks = openKeystore(deps.env || process.env);
+    const [seed, token] = [await ks.get(ACCOUNTS.identity), await ks.get(ACCOUNTS.token)];
+    if (!s.agent_id || !s.server_url || !seed || !token) return 'unclear';
+    const api = new Api({ serverUrl: s.server_url, agentId: s.agent_id, token, priv: identityFromSeed(seed).priv,
+      serverPublicKey: s.server_public_key, fetchImpl: deps.fetchImpl, seen: () => true });
+    await api.request('GET', '/known', undefined, { timeoutMs });
+    return 'known';
+  } catch (e) { return e instanceof UnknownAgentError ? 'unknown' : 'unclear'; }
+}
+
+/**
  * deps: {db, env, fetchImpl, print(line), openUrl(url) | false, sleep}
  * Returns {agentId, name, orgId}.
  */
@@ -40,8 +58,14 @@ export async function pair({ server, name, force = false, linkCode = '' }, deps)
   const ks = openKeystore(env);
   ks.guard();   // a second installation must not touch the keys of the main agent: fail before the server gets a request
   const serverUrl = normalizeServer(server);
+  let before = '';   // the agent id that the new pairing replaces
   if (db.getSetting('agent_id') && !db.getSetting('revoked_at') && !force && (await ks.get(ACCOUNTS.token))) {
-    throw new Error(`This Mac is already paired with ${db.getSetting('server_url')}. Run "reelcreator unpair" first.`);
+    // A pairing that its own server does not know is of no use: a new one can take its place. All else keeps it.
+    if (db.getSetting('server_url') !== serverUrl || (await serverKnows(deps)) !== 'unknown') {
+      throw new Error(`This Mac is already paired with ${db.getSetting('server_url')}. Run "reelcreator unpair" first.`);
+    }
+    before = db.getSetting('agent_id');
+    L.info('the server does not know this Mac; a new pairing takes the place of the old one');
   }
   let seed = await ks.get(ACCOUNTS.identity);
   let id;
@@ -101,7 +125,12 @@ export async function pair({ server, name, force = false, linkCode = '' }, deps)
       if (!pk || pk.length !== 32) throw new Error('The server gave an invalid public key.');
       await ks.set(ACCOUNTS.token, r.agentToken);
       db.tx(() => {
-        for (const k of ['revoked_at', 'last_hello_hash', 'last_poll_at']) db.deleteSetting(k);
+        // Jobs and messages of the old pairing: the server has no such jobs, so they end here.
+        if (before) {
+          for (const j of db.activeJobs()) { db.updateJob(j.id, { status: 'canceled' }); db.dropJobOutbox(j.id); }
+          db.dropJobOutbox(null);
+        }
+        for (const k of ['revoked_at', 'unknown_at', 'last_hello_hash', 'last_poll_at']) db.deleteSetting(k);
         db.setSetting('server_url', serverUrl);
         db.setSetting('agent_id', r.agentId);
         db.setSetting('org_id', String(r.orgId || ''));
@@ -145,7 +174,7 @@ export async function unpair(deps) {
   await ks.del(ACCOUNTS.token);
   await ks.del(ACCOUNTS.identity);
   db.tx(() => {
-    for (const k of ['server_url', 'agent_id', 'org_id', 'server_public_key', 'name', 'paired_at', 'last_hello_hash', 'last_poll_at', 'revoked_at']) db.deleteSetting(k);
+    for (const k of ['server_url', 'agent_id', 'org_id', 'server_public_key', 'name', 'paired_at', 'last_hello_hash', 'last_poll_at', 'revoked_at', 'unknown_at']) db.deleteSetting(k);
   });
   L.info('unpaired', { serverOk });
   return { serverOk };

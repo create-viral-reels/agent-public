@@ -23,6 +23,11 @@ public struct AgentSnapshot: Equatable {
     public var agentId: String = ""            // not a secret: the panel shows it to the workspace
     public var serverURL: String? = nil
     public var lastPollAt: Date? = nil
+    public var pairedAt: Date? = nil
+    public var unknownAt: Date? = nil          // the agent: since then the server does not know this Mac
+    /// The server does not know this Mac (its database is new, for example). The pairing is there, but it is of no use.
+    /// The agent says it, and SetupEngine asks the server too: an agent from before app 1.0.7 does not say it.
+    public var forgotten = false
     public var launchd: LaunchdState = .unknown
     public var claudeSignedIn: Bool? = nil     // what the agent saw at its last look. nil: an older agent, or no look yet
     public var claudeAt: Double = 0            // the time of that look (ms)
@@ -33,6 +38,9 @@ public struct AgentSnapshot: Equatable {
     public var installedBundleVersion: String? = nil
     public var installedContent: BundleVersion.Content = .none     // only for a VERSION file in the old form
     public init() {}
+
+    /// The last time that the server and this Mac spoke. A new pairing is a contact too.
+    public var contactAt: Date? { [lastPollAt, pairedAt].compactMap { $0 }.max() }
 
     /// The Mac has an agent that is paired (or one whose database the app cannot read: the app leaves that one alone).
     public var connected: Bool { paired && launchAgentInstalled }
@@ -46,6 +54,7 @@ public struct AgentSnapshot: Equatable {
 
 public enum MenuState: Equatable {
     case notSetUp
+    case connectAgain
     case connected
     case working(String)
     case offline
@@ -54,6 +63,7 @@ public enum MenuState: Equatable {
     public var title: String {
         switch self {
         case .notSetUp: return "This Mac is not connected"
+        case .connectAgain: return "Connect this Mac again"
         case .connected: return "Connected"
         case .working(let s): return s
         case .offline: return "Offline"
@@ -127,6 +137,9 @@ public struct AgentDetector {
                 s.agentId = db.settings["agent_id"] ?? ""
                 s.serverURL = db.settings["server_url"]
                 if let t = db.settings["last_poll_at"], let ms = Double(t), ms > 0 { s.lastPollAt = Date(timeIntervalSince1970: ms / 1000) }
+                if let t = db.settings["paired_at"] { let f = ISO8601DateFormatter(); f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]; s.pairedAt = f.date(from: t) }
+                if let t = db.settings["unknown_at"], let ms = Double(t), ms > 0 { s.unknownAt = Date(timeIntervalSince1970: ms / 1000) }
+                s.forgotten = s.unknownAt.map { $0 > s.contactAt ?? .distantPast } ?? false
                 s.jobs = db.jobs
                 if let c = db.settings["claude_signed_in"]?.split(separator: ":"), c.count == 2, let at = Double(c[1]) { s.claudeSignedIn = c[0] == "1"; s.claudeAt = at }
             } else { s.pairing = .unknown }
@@ -136,6 +149,7 @@ public struct AgentDetector {
     }
 
     /// The ONE state of this Mac. The order is fixed, and the panel uses the same order (agentState in app.js):
+    ///   0. Connect this Mac again: the server does not know this Mac. Nothing else works before that.
     ///   1. Offline: the agent does not run, or it did not reach the server for 2 minutes.
     ///   2. Working on a reel (or a job).
     ///   3. Needs update.
@@ -143,10 +157,10 @@ public struct AgentDetector {
     /// An update that waits under "Offline" or "Working" is a second line. It never takes the place of the first.
     /// `serverBundleVersion` is the version that the server has now, when known.
     public static func status(_ s: AgentSnapshot, serverBundleVersion: String?, setupRuns: Bool = false, now: Date = Date()) -> MacStatus {
-        guard s.connected else { return MacStatus(main: setupRuns ? .working("Setup in progress") : .notSetUp) }
+        guard s.connected, !s.forgotten else { return MacStatus(main: setupRuns ? .working("Setup in progress") : s.connected ? .connectAgain : .notSetUp) }
         let update = BundleVersion.updateWaits(installed: s.installedBundleVersion, content: s.installedContent, server: serverBundleVersion)
         // A database that the app cannot read tells no time of contact: then only launchd counts.
-        let contact = s.lastPollAt.map { now.timeIntervalSince($0) < 120 } ?? (s.pairing == .unknown && s.launchd == .running)
+        let contact = s.contactAt.map { now.timeIntervalSince($0) < 120 } ?? (s.pairing == .unknown && s.launchd == .running)
         guard s.launchd != .notRunning, contact else { return MacStatus(main: .offline, updateWaits: update) }
         if let j = liveJob(s) {
             return MacStatus(main: .working(jobText(j, more: liveJobs(s).count - 1)), updateWaits: update, dockPercent: j.isReel ? max(0, min(100, j.pct ?? 0)) : nil)
@@ -264,7 +278,7 @@ struct AgentDB {
         var r = AgentDB()
         var st: OpaquePointer?
         // The token and the identity key are not in this file (they are in the Keychain). The app reads only these keys.
-        let q1 = "SELECT key, value FROM settings WHERE key IN ('agent_id','server_url','name','revoked_at','last_poll_at','claude_signed_in')"
+        let q1 = "SELECT key, value FROM settings WHERE key IN ('agent_id','server_url','name','revoked_at','unknown_at','paired_at','last_poll_at','claude_signed_in')"
         guard sqlite3_prepare_v2(db, q1, -1, &st, nil) == SQLITE_OK else { sqlite3_finalize(st); return nil }
         while sqlite3_step(st) == SQLITE_ROW {
             if let k = sqlite3_column_text(st, 0), let v = sqlite3_column_text(st, 1) { r.settings[String(cString: k)] = String(cString: v) }

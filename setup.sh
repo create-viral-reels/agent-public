@@ -840,6 +840,20 @@ rc_paired_info() {
     } catch { console.log("\t"); }' "$RC_DB" 2>/dev/null || printf '\t\n'
 }
 
+# rc_server_knows: known | unknown | unclear. It asks the server of the pairing with the new agent code and the keys of this
+# Mac. Only "unknown" (the server says that it has no Mac with this id) permits a new pairing in place of the old one.
+rc_server_knows() {
+  local out=""
+  out="$(iso env CVR_ROOT="$ROOT" "$NODE_DIR/bin/node" --disable-warning=ExperimentalWarning "$RC_SRC/reelcreator.mjs" known 2>/dev/null)" || out=""
+  case "$out" in known|unknown) printf '%s' "$out" ;; *) printf 'unclear' ;; esac
+}
+# rc_back: the agent ran before a new pairing that did not finish: it runs again with its old pairing.
+rc_back() {
+  rc_loaded && return 0
+  launchctl enable "gui/$(id -u)/$RC_LABEL" 2>/dev/null || true
+  launchctl bootstrap "gui/$(id -u)" "$RC_PLIST" 2>/dev/null || true
+}
+
 # valid_server <url>: https, or http only for this Mac. The host is compared exactly: localhost or 127.0.0.1, with an
 # optional port. "http://localhost.example.com" and "http://localhost@example.com" are refused.
 valid_server() {
@@ -968,7 +982,8 @@ cmd_claude_ready() {
 }
 
 # connect: pair first, with the smallest download (Node and the agent code). The agent is not started here, because
-# the render tools are not there yet. Idempotent: a Mac that is paired with this server stays as it is.
+# the render tools are not there yet. Idempotent: a Mac that is paired with this server stays as it is, unless the server
+# says that it does not know this Mac (rc_server_knows).
 cmd_connect() {
   local server="" name=""
   while [ $# -gt 0 ]; do
@@ -985,21 +1000,29 @@ cmd_connect() {
   step "Connect this Mac -> $ROOT (server $server)"
   make_dirs
   install_node "$(detect_arch)"
-  local pinfo id cur
+  local pinfo id cur forgot=0
   pinfo="$(rc_paired_info)"; id="${pinfo%%	*}"; cur="$(norm_url "${pinfo#*	}")"
   if [ -n "$id" ] && [ "$cur" = "$server" ]; then
-    ok "already paired with $server (agent $id)"; return 0
+    local know; know="$(rc_server_knows)"
+    if [ "$know" != unknown ]; then
+      ok "already paired with $server (agent $id)"
+      if [ "$know" = unclear ] && [ -n "${CVR_LINK_CODE:-}" ]; then info "the server gave no clear answer about this Mac, so its connection stays"; fi
+      return 0
+    fi
+    forgot=1; info "the server does not know this Mac: it connects again"
   elif [ -n "$id" ]; then
     die "this Mac is paired with $cur, not $server. Run: $0 reelcreator unpair   then run this again"
   fi
-  # Not paired, or removed in the web app. A LaunchAgent of an earlier setup is stopped for the pairing (a running
+  # Not paired, removed in the web app, or not known by the server. A LaunchAgent of an earlier setup is stopped for the pairing (a running
   # agent must not hold the database) and started again after it. A paired Mac never comes here.
   local again=0
   if [ -f "$RC_PLIST" ] && rc_owns_label; then again=1; fi
+  if [ "$again$forgot" = 11 ]; then trap rc_back EXIT; fi
   rc_unload
   rc_copy
   write_rc_wrapper
   rc_pair "$server" "$name"
+  trap - EXIT
   if [ "$again" = 1 ] && [ -x "$BIN/cvr-claude" ]; then rc_start; fi
 }
 
@@ -1048,7 +1071,18 @@ cmd_reelcreator_install() {
 
   local pinfo id cur
   pinfo="$(rc_paired_info)"; id="${pinfo%%	*}"; cur="$(norm_url "${pinfo#*	}")"
-  if [ -n "$id" ] && [ "$cur" = "$server" ]; then
+  local know=known
+  if [ -n "$id" ] && [ "$cur" = "$server" ]; then know="$(rc_server_knows)"; fi
+  if [ "$know" = unknown ] && [ -z "${CVR_LINK_CODE:-}" ] && [ "${CVR_PAIR_NO_OPEN:-0}" = 1 ]; then
+    # An update in the Mac app: no person waits here for a code. The app has its own button for the connection.
+    warn "the server does not know this Mac. Connect it again in the app"
+  elif [ "$know" = unknown ]; then
+    info "the server does not know this Mac: it connects again"
+    trap rc_back EXIT
+    rc_unload
+    rc_pair "$server" "$name"
+    trap - EXIT
+  elif [ -n "$id" ] && [ "$cur" = "$server" ]; then
     ok "already paired with $server (agent $id)"
   elif [ -n "$id" ]; then
     die "this Mac is paired with $cur, not $server. Run: $0 reelcreator unpair   then run this again"

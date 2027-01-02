@@ -57,7 +57,7 @@ public final class SetupEngine {
     public var isBusy: Bool { state.busy }
 
     private func computeView(_ s: AgentSnapshot? = nil) -> SetupView {
-        SetupModel.compute(snapshot: s ?? detector.snapshot(), signedIn: signedIn, persisted: persisted, runtime: runtime, interrupted: interrupted)
+        SetupModel.compute(snapshot: s ?? look(), signedIn: signedIn, persisted: persisted, runtime: runtime, interrupted: interrupted)
     }
 
     /// Reads this Mac again, away from the caller. `done` runs on the queue of the engine when `state` is new.
@@ -72,7 +72,8 @@ public final class SetupEngine {
     /// Makes the new state from ONE read of this Mac, so all its parts agree.
     private func publish() {
         dispatchPrecondition(condition: .onQueue(q))
-        let s = detector.snapshot(), v = computeView(s)
+        let s = look(), v = computeView(s)
+        askIfSilent(s)
         let st = AgentDetector.status(s, serverBundleVersion: manifest?.bundleVersion, setupRuns: runtime != nil)
         let offer = runtime == nil && !updateDismissed && !env.isLiveHook && st.offersUpdate
         var o = SetupEngine.json(v, env: env, signedIn: signedIn, email: userEmail, busy: runtime != nil, pairing: pairing, update: offer, linked: persisted.linked == true)
@@ -80,13 +81,14 @@ public final class SetupEngine {
         o["updateError"] = persisted.errors[StepID.tools.rawValue] as Any? ?? NSNull()
         o["mac"] = ["state": st.key, "title": st.title, "second": st.secondLine ?? ""]
         o["removed"] = s.revoked
+        o["again"] = s.connected && s.forgotten
         if let r = runtime, var list = o["steps"] as? [[String: Any]], let i = list.firstIndex(where: { $0["id"] as? String == r.step.rawValue }) { list[i]["run"] = SetupEngine.runJSON(r); o["steps"] = list }
         if let e = o["steps"] as? [[String: Any]], let f = e.first(where: { $0["kind"] as? String == StopKind.disk.rawValue }), let id = StepID(rawValue: f["id"] as? String ?? "") {
             let need = spaceNeeded(id), free = freeDisk()
             o["disk"] = ["free": Double(free) / 1e9, "need": Double(need) / 1e9]
         }
-        // The user removed this Mac: the link of that time is over, so the usual way is open.
-        if s.revoked, runtime == nil, persisted.linked == true, LinkCode.read(env.linkFile) == nil { persisted.linked = nil; save(); q.async { self.changed() } }
+        // The user removed this Mac, or the server does not know it: the link of that time is over, so the usual way is open.
+        if s.revoked || s.forgotten, runtime == nil, persisted.linked == true, LinkCode.read(env.linkFile) == nil { persisted.linked = nil; save(); q.async { self.changed() } }
         box.set(EngineState(snapshot: s, status: st, view: v, json: o, manifest: manifest, busy: runtime != nil))
     }
 
@@ -175,17 +177,105 @@ public final class SetupEngine {
     public func takeLink() {
         q.async {
             guard self.runtime == nil, !self.stopping, LinkCode.read(self.env.linkFile) != nil else { return }
-            if self.detector.snapshot().paired { LinkCode.drop(self.env.linkFile); self.log.write("setup: a link came, but this Mac is connected"); return }
-            self.log.write("setup: a link from the phone starts the setup")
-            self.persisted.linked = true; self.save()
-            self.begin(.connect)
+            let s = self.look()
+            guard s.paired else { self.useLink(); return }
+            // This Mac has a pairing. Only when the server says now that it does not know it, the link makes a new one.
+            self.askServer { unknown in
+                guard self.runtime == nil, !self.stopping, LinkCode.read(self.env.linkFile) != nil else { return }
+                if unknown == true { self.useLink() }
+                else if unknown == false || s.contactAt.map({ Date().timeIntervalSince($0) < 120 }) == true { LinkCode.drop(self.env.linkFile); self.log.write("setup: a link came, but this Mac is connected") }
+                else { self.log.write("setup: a link came, but the server gave no clear answer. The connection of this Mac stays") }
+            }
         }
     }
+
+    private func useLink() {
+        log.write("setup: a link from the phone starts the setup")
+        persisted.linked = true; save()
+        begin(.connect)
+    }
+
+    // ---- does the server know this Mac?
+
+    /// The last clear answer of the server about the agent `id` of this Mac.
+    private var answer: (id: String, unknown: Bool, at: Date)?
+    private var asks: [(Bool?) -> Void]?
+    private var askedServerAt = Date.distantPast
+    /// Seconds between two questions while this Mac has no contact with the server. A test makes it shorter.
+    var askEvery: TimeInterval = 60
+
+    /// One read of this Mac, with the answer of the server. The newest word counts: the agent or the server.
+    private func look() -> AgentSnapshot {
+        var s = detector.snapshot()
+        if let a = answer, a.id == s.agentId, a.at > s.unknownAt ?? .distantPast { s.forgotten = a.unknown && a.at > s.contactAt ?? .distantPast }
+        return s
+    }
+
+    /// No contact for 2 minutes: the internet, a stopped agent, or a server that does not know this Mac? Only the server can tell.
+    private func askIfSilent(_ s: AgentSnapshot) {
+        guard s.connected, !stopping, runtime == nil, asks == nil, Date().timeIntervalSince(s.contactAt ?? .distantPast) > 120,
+              Date().timeIntervalSince(askedServerAt) > askEvery else { return }
+        askServer { _ in }
+    }
+
+    /// true: the server has no Mac with this id. false: it has. nil: no clear answer, which changes nothing. On `q`.
+    private func askServer(_ done: @escaping (Bool?) -> Void) {
+        if asks != nil { asks!.append(done); return }
+        let s = detector.snapshot()
+        guard let r = SetupEngine.question(env, s) else { done(nil); return }
+        asks = [done]; askedServerAt = Date()
+        let c = URLSessionConfiguration.ephemeral; c.timeoutIntervalForRequest = 15
+        URLSession(configuration: c).dataTask(with: r) { d, resp, _ in
+            let u = SetupEngine.readAnswer(d, resp)
+            self.q.async {
+                let waiting = self.asks ?? []; self.asks = nil
+                if let u {
+                    if u, self.answer?.unknown != true || self.answer?.id != s.agentId { self.log.write("setup: the server does not know this Mac") }
+                    self.answer = (s.agentId, u, Date())
+                }
+                waiting.forEach { $0(u) }
+                self.changed()
+            }
+        }.resume()
+    }
+
+    /// The question has the id of this Mac and no key: the app does not have the keys of the agent, and the server looks for
+    /// the id first. Thus `agent_auth` says that the id is there. setup.sh asks again with the keys before it changes a pairing.
+    static func question(_ env: AppEnvironment, _ s: AgentSnapshot) -> URLRequest? {
+        var at = s.serverURL ?? ""; while at.hasSuffix("/") { at.removeLast() }
+        guard s.paired, UUID(uuidString: s.agentId) != nil, at == env.serverOrigin else { return nil }
+        var r = URLRequest(url: env.serverURL("/api/agent/v1/known")); r.cachePolicy = .reloadIgnoringLocalCacheData
+        r.setValue("Bearer rc_at_none", forHTTPHeaderField: "Authorization"); r.setValue(s.agentId, forHTTPHeaderField: "X-RC-Agent")
+        r.setValue(String(Int(Date().timeIntervalSince1970)), forHTTPHeaderField: "X-RC-Ts")
+        r.setValue(String(repeating: "0", count: 32), forHTTPHeaderField: "X-RC-Nonce"); r.setValue("none", forHTTPHeaderField: "X-RC-Sig")
+        return r
+    }
+    static func readAnswer(_ d: Data?, _ resp: URLResponse?) -> Bool? {
+        guard (resp as? HTTPURLResponse)?.statusCode == 401, let d, let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
+              let t = (o["error"] as? [String: Any])?["type"] as? String else { return nil }
+        return t == "agent_unknown" ? true : t == "agent_auth" ? false : nil
+    }
+    /// The same question for --self-check, which has no window and no engine. Not for a Mac with a contact in the last 2 minutes.
+    public static func addServerAnswer(_ env: AppEnvironment, _ s: inout AgentSnapshot) {
+        guard Date().timeIntervalSince(s.contactAt ?? .distantPast) > 120, let r = question(env, s) else { return }
+        let done = DispatchSemaphore(value: 0); var u: Bool?
+        URLSession(configuration: .ephemeral).dataTask(with: r) { d, resp, _ in u = readAnswer(d, resp); done.signal() }.resume()
+        if done.wait(timeout: .now() + 8) == .success, let u { s.forgotten = u }
+    }
+
+    // ---- the button "Connect this Mac"
+
+    /// The user is signed in in the window: the app asks the server for a one-time code with that sign-in, so the user types and
+    /// approves nothing. nil (an older server, or a user who cannot add a Mac): the way with the code to approve.
+    public var makeLink: ((@escaping (String?) -> Void) -> Void)?
+    private var buttonCode: String?
+    private var askedCode = false
+    private var replaces: String?        // the agent id that this connection replaces
 
     /// After a link the next step starts by itself. The Claude sign-in waits for the user.
     private func goOn(atStart: Bool = false) {
         guard persisted.linked == true, runtime == nil, !stopping, !updating else { return }
-        let s = detector.snapshot(), v = computeView(s)
+        let s = look(), v = computeView(s)
         guard let n = v.next, let st = v.steps.first(where: { $0.id == n }), st.enabled else { return }
         if [.tools, .voice].contains(n), st.status == .pending || (atStart && retries(n)) { begin(n) }
         else if n == .connect, atStart, retries(n) { begin(n) }
@@ -243,7 +333,7 @@ public final class SetupEngine {
     /// The user asked for an update of an agent that is already on this Mac: the same two commands as the Terminal command.
     public func updateAgent() {
         q.async {
-            guard self.runtime == nil, !self.stopping, self.detector.snapshot().connected else { return }
+            guard self.runtime == nil, !self.stopping, case let s = self.look(), s.connected, !s.forgotten else { return }
             self.log.write("setup: update of the agent asked by the user")
             self.updating = true
             self.begin(.tools)   // a new bundle when the server has one, then install and reelcreator-install
@@ -288,7 +378,10 @@ public final class SetupEngine {
         persisted.running = step
         persisted.errors[step.rawValue] = nil
         if step == .voice { persisted.voiceSkipped = false }
-        if step == .connect || (step == .claude && persisted.claude != "ok") { persisted.claude = "needed" }
+        replaces = nil; buttonCode = nil; askedCode = false
+        if step == .connect { let s = look(); if s.forgotten { replaces = s.agentId } }
+        // A Mac that connects again keeps its Claude sign-in, so it has no new Claude step.
+        if (step == .connect && replaces == nil) || (step == .claude && persisted.claude != "ok") { persisted.claude = "needed" }
         save()
         startedAt = Date()
         bundleShare = 0; phaseBase = 0
@@ -565,6 +658,16 @@ public final class SetupEngine {
         }
         // A test home never runs a script from outside that home.
         if env.isTestHome, env.isLiveHook || !script.path.hasPrefix(env.home.path + "/") { end(step, error: "test home: refused a script outside it"); return }
+        if step == .connect, persisted.linked != true, signedIn == true, !askedCode, let makeLink {
+            askedCode = true
+            makeLink { c in self.q.async {
+                guard self.runtime?.step == .connect, !self.stopping else { return }
+                self.buttonCode = c
+                if c == nil { self.log.write("setup: no code from the server: the Mac shows a code to approve") }
+                self.runSetup(args, plan: c == nil ? plan : InstallPlans.connectLink, base: base, span: span)
+            } }
+            return
+        }
         scriptBase = base; scriptSpan = span
         tracker = InstallTracker(plan)
         let pe = ProcessInfo.processInfo.environment
@@ -575,6 +678,7 @@ public final class SetupEngine {
             "CVR_PAIR_NO_OPEN": "1",
         ]
         if step == .connect, persisted.linked == true, let c = LinkCode.read(env.linkFile) { e["CVR_LINK_CODE"] = c }
+        else if step == .connect, let c = buttonCode { e["CVR_LINK_CODE"] = c }
         // The free voice is its own, optional step. An installed voice stays as it is (the installer then only checks it).
         if step != .voice, !detector.snapshot().voiceInstalled { e["CVR_SKIP_VOICEBOX"] = "1" }
         let r = ScriptRunner(executable: "/bin/bash", args: [script.path] + args, env: e, cwd: env.home.path)
@@ -624,6 +728,14 @@ public final class SetupEngine {
                     end(step, error: "The free voice did not install: " + (s.voiceReason ?? tr?.lastWarn ?? "the reason is not known") + ". Reels still work with the other voices.", (s.voiceReason ?? "").contains("download stopped") ? .stopped : (s.voiceReason ?? "").contains("free disk") ? .disk : .other); return
                 }
             }
+            // The installer kept the old connection: it had no clear answer. Or the server knows this Mac again.
+            if step == .connect, let old = replaces, detector.snapshot().agentId == old {
+                askServer { unknown in
+                    guard self.runtime?.step == .connect, !self.stopping else { return }
+                    if unknown == false { self.nextPhase() } else { self.end(.connect, error: "The server did not answer. Try again.") }
+                }
+                return
+            }
             nextPhase()
         } else if step == .connect, persisted.linked == true, tr?.lastFail?.hasPrefix("The link does not work now") == true {
             endLink(); end(step, error: Self.linkText, .link)
@@ -646,6 +758,7 @@ public final class SetupEngine {
         if let f = fail {
             if isDownload(f) { return "The download\(part) stopped. Check your internet connection, then try again." }
             if f.contains("code expired") || f.contains("pairing did not finish") { return "The code is too old now. Try again." }
+            if f.hasPrefix("The link does not work now") { return "This Mac did not connect. Try again." }      // the code of the button
             if f.contains("denied") { return "This Mac was not approved. Try again." }
             // The words of the installer are for the log. The page says it in simple words.
             return f.range(of: "[/$<>{]|run:|reelcreator|isolated|checksum", options: .regularExpression) != nil ? "This part stopped. Try again." : f

@@ -15,8 +15,8 @@ public struct MacStatus: Equatable {
     /// The update can start: not while a reel is in work.
     public var offersUpdate: Bool { updateWaits && !isWorking }
     /// `state` of window.cvrApp.setMac. An older panel knows only this value, so "update" is here only when it is the first line.
-    public var panelState: String { switch main { case .notSetUp: return "setup"; case .needsUpdate: return "update"; case .working("Setup in progress"): return "setup"; default: return "ready" } }
-    public var key: String { switch main { case .notSetUp: return "setup"; case .offline: return "offline"; case .working: return "working"; case .needsUpdate: return "update"; case .connected: return "connected" } }
+    public var panelState: String { switch main { case .notSetUp, .connectAgain: return "setup"; case .needsUpdate: return "update"; case .working("Setup in progress"): return "setup"; default: return "ready" } }
+    public var key: String { switch main { case .notSetUp: return "setup"; case .connectAgain: return "again"; case .offline: return "offline"; case .working: return "working"; case .needsUpdate: return "update"; case .connected: return "connected" } }
 }
 
 /// The version of the agent and the engine: "agent sha256:<12>, engine sha256:<12>", two checksums of the content that a

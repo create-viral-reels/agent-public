@@ -102,24 +102,25 @@ public enum SetupModel {
                             optional: optional, enabled: enabled && status != .running && status != .done, interrupted: intr, kind: err == nil ? nil : p.kinds?[id.rawValue])
         }
         let busy = runtime != nil
-        let connectDone = s.paired
+        let connectDone = s.paired && !s.forgotten
         let toolsDone = s.toolsInstalled && s.connected          // the LaunchAgent is the last thing that the tools step makes
         let existing = s.connected && !p.toolsCompleted           // an agent that the app did not install
 
         // With a link from the phone the user does not sign in here. A Mac that an older app connected has no Claude step.
         let linked = p.linked == true, auth = linked || signedIn == true
         // Signed out later: the agent says it, and its look is newer than the last answer of Claude.
-        let claudeOut = s.connected && p.claude != "needed" && s.claudeSignedIn == false && s.claudeAt > (p.claudeAt ?? 0)
+        let claudeOut = s.connected && !s.forgotten && p.claude != "needed" && s.claudeSignedIn == false && s.claudeAt > (p.claudeAt ?? 0)
         let showClaude = p.claude != nil || !s.paired || claudeOut
 
         let signin = view(.signin, signedIn == true ? .done : .pending,
                           detail: signedIn == true ? "You are signed in." : signedIn == nil ? "The app cannot reach the server now." : "Sign in to your Create Viral Reels account.",
                           enabled: signedIn != true)
-        var connectDetail = linked ? "Your link connects this Mac. You do not sign in here." : "The Mac shows a code. You approve it in the panel."
+        var connectDetail = linked ? "Your link connects this Mac. You do not sign in here." : "One click connects this Mac to your account."
         if connectDone { connectDetail = "This Mac is connected" + (s.agentName.map { " as “\($0)”." } ?? ".") }
         else if !auth { connectDetail = "First sign in." }
+        else if s.forgotten, !linked { connectDetail = "One click connects this Mac again. Your tools stay, and nothing downloads again." }
         let connect = view(.connect, connectDone ? .done : .pending, detail: connectDetail,
-                           size: "About \(InstallSizes.text(InstallSizes.connectDownload)) to download",
+                           size: s.forgotten ? nil : "About \(InstallSizes.text(InstallSizes.connectDownload)) to download",
                            enabled: !busy && auth)
         let tools = view(.tools, toolsDone ? .done : .pending,
                          detail: toolsDone ? "The tools are on this Mac." : connectDone ? "This Mac makes your reels with these tools. They go into one folder." : "First connect this Mac.",
@@ -149,7 +150,7 @@ public enum SetupModel {
             else if !claudeDone { next = .claude }
             else if signin.status != .done && !linked { next = .signin }   // all is on this Mac, but the user is signed out
         }
-        if existing { for i in steps.indices where steps[i].id == .tools || steps[i].id == .connect { steps[i].enabled = false } }
+        if existing { for i in steps.indices where steps[i].id == .tools || (steps[i].id == .connect && !s.forgotten) { steps[i].enabled = false } }
         var sum = 0.0, total = 0.0
         for st in steps { if let w = weights[st.id] { total += w; sum += w * Double(st.percent) / 100 } }
         return SetupView(steps: steps, overallPercent: Int((sum / total * 100).rounded(.down)), next: next, complete: complete, existingAgent: existing, claudeOut: claudeOut)

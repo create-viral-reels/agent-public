@@ -1,12 +1,15 @@
 // Long-poll loop (contract §5.3): exactly one POST /poll in flight; it is also the heartbeat.
-// Network errors back off 1, 2, 4 … 30 s plus jitter.
-import { RevokedError } from './http.mjs';
+// Network errors back off 1, 2, 4 … 30 s plus jitter. A server that does not know this Mac is asked slowly (unknownMs).
+import { RevokedError, UnknownAgentError } from './http.mjs';
 import * as L from './log.mjs';
 
 export function backoffMs(failures, t) {
   const base = Math.min(t.backoffMaxMs, t.backoffBaseMs * 2 ** Math.max(0, failures - 1));
   return Math.round(base * (0.75 + Math.random() * 0.5));
 }
+
+/** Until the next try when the server does not know this Mac. */
+export function unknownMs(t) { return Math.round((t.unknownRetryMs ?? 120_000) * (0.9 + Math.random() * 0.2)); }
 
 /** agent: {api, runner, db, t, stopped, stopSignal, handleCommand(cmd), onRevoked()} */
 export async function pollLoop(agent) {
@@ -28,7 +31,7 @@ export async function pollLoop(agent) {
       if (agent.stopped) break;
       if (e instanceof RevokedError) { agent.onRevoked(); break; }
       failures++;
-      const wait = backoffMs(failures, agent.t);
+      const wait = e instanceof UnknownAgentError ? unknownMs(agent.t) : backoffMs(failures, agent.t);
       if (failures === 1 || failures % 10 === 0) L.warn('poll failed', { failures, status: e.status, type: e.type, error: e.message, retryInMs: wait });
       await agent.sleep(wait);
     }

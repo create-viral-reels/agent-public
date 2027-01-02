@@ -477,6 +477,41 @@ func installedHome(paired: Bool = true, lastPollAgo: TimeInterval = 5) -> AppEnv
         #expect(v.steps.allSatisfy { !$0.enabled || $0.id == .signin })
     }
 
+    /// The server has a new database at the same address: the pairing of this Mac is of no use. It is not "offline" and not ready.
+    @Test func aMacThatTheServerDoesNotKnowConnectsAgain() {
+        let env = installedHome(lastPollAgo: 900); let d = AgentDetector(env: env, launchdProbe: { .running })
+        #expect(!d.snapshot().forgotten && AgentDetector.menuState(d.snapshot(), serverBundleVersion: nil) == .offline)      // no word of the server: as before
+        sqlite(env.agentDB, "INSERT INTO settings VALUES ('unknown_at','\(Int(Date().timeIntervalSince1970 * 1000) - 5000)')")
+        let s = d.snapshot(), st = AgentDetector.status(s, serverBundleVersion: "agent new, engine new")
+        #expect(s.forgotten && s.paired && st.main == .connectAgain && st.panelState == "setup" && st.key == "again" && !st.offersUpdate && st.secondLine == nil)
+        var p = PersistedSetup()
+        for (tools, claude) in [(false, nil), (true, "ok"), (true, nil)] as [(Bool, String?)] {
+            p.toolsCompleted = tools; p.claude = claude
+            let v = SetupModel.compute(snapshot: s, signedIn: true, persisted: p, runtime: nil, interrupted: nil), c = v.steps.first { $0.id == .connect }!
+            #expect(c.status == .pending && c.enabled && c.size == nil && v.next == .connect && !v.complete && v.overallPercent < 100)
+            #expect(v.steps.first { $0.id == .tools }!.status == .done && v.steps.first { $0.id == .claude }?.status == (claude == nil ? nil : .done))
+            #expect(SetupModel.compute(snapshot: s, signedIn: false, persisted: p, runtime: nil, interrupted: nil).next == .signin)
+        }
+        sqlite(env.agentDB, "UPDATE settings SET value='\(Int(Date().timeIntervalSince1970 * 1000))' WHERE key='last_poll_at'")
+        #expect(!d.snapshot().forgotten && AgentDetector.menuState(d.snapshot(), serverBundleVersion: nil) == .connected)     // a contact after it: the server knows this Mac
+    }
+
+    @Test func aNewPairingIsAContact() {
+        let env = installedHome(lastPollAgo: 900), f = ISO8601DateFormatter(); f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        sqlite(env.agentDB, "DELETE FROM settings WHERE key='last_poll_at'; INSERT INTO settings VALUES ('paired_at','\(f.string(from: Date()))')")
+        #expect(AgentDetector.menuState(AgentDetector(env: env, launchdProbe: { .running }).snapshot(), serverBundleVersion: nil) == .connected)
+        #expect(AgentDetector.menuState(AgentDetector(env: env, launchdProbe: { .notRunning }).snapshot(), serverBundleVersion: nil) == .offline)
+    }
+
+    @Test func onlyTheClearAnswerOfTheServerCounts() {
+        let env = installedHome(lastPollAgo: 900); var s = AgentDetector(env: env, launchdProbe: { .running }).snapshot()
+        func r(_ code: Int, _ type: String) -> Bool? { SetupEngine.readAnswer(Data("{\"error\":{\"type\":\"\(type)\"}}".utf8), HTTPURLResponse(url: env.server, statusCode: code, httpVersion: nil, headerFields: nil)) }
+        #expect(r(401, "agent_unknown") == true && r(401, "agent_auth") == false)
+        #expect(r(404, "not_found") == nil && r(500, "agent_unknown") == nil && r(401, "session") == nil && r(200, "") == nil && SetupEngine.readAnswer(nil, nil) == nil)
+        #expect(SetupEngine.question(env, s)?.value(forHTTPHeaderField: "X-RC-Agent") == s.agentId)
+        s.serverURL = "https://other.example"; #expect(SetupEngine.question(env, s) == nil)      // a different server says nothing about this pairing
+    }
+
     @Test func aStoppedStepKeepsItsPercent() throws {
         var s = AgentSnapshot(); s.agentInstalled = true; s.pairing = .paired
         var p = PersistedSetup(); var g = SavedProgress(); g.fraction = 0.335; g.started = ["Video tools"]; p.progress = ["tools": g]; p.errors["tools"] = "x"

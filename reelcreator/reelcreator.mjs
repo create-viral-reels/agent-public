@@ -7,6 +7,7 @@
 //   reelcreator unpair
 //   reelcreator logs [-f]
 //   reelcreator claude-ready
+//   reelcreator known
 
 // node:sqlite prints an ExperimentalWarning on Node 22; the LaunchAgent passes --disable-warning too.
 const emit = process.emitWarning;
@@ -25,6 +26,7 @@ const HELP = `reelcreator — Create Viral Reels Mac agent
   reelcreator unpair                                                  remove this Mac from the server and forget the keys
   reelcreator logs [-f]                                               show (or follow) the agent log
   reelcreator claude-ready                                            sign in to Claude on this Mac when necessary, then ask Claude one time
+  reelcreator known                                                   does the server know this Mac: known, unknown or unclear
 `;
 
 function parseArgs(argv) {
@@ -64,6 +66,12 @@ async function main() {
           { db, openUrl: o['no-open'] || process.env.RC_NO_OPEN === '1' ? false : undefined });
         return 0;
       } catch (e) { console.error(`  ✗ ${e.message}`); return e instanceof LinkError ? 3 : 1; } finally { db.close(); }
+    }
+    case 'known': {
+      // For setup.sh: one word, known | unknown | unclear (lib/pair.mjs serverKnows). It changes nothing.
+      const { serverKnows } = await import('./lib/pair.mjs');
+      const db = new Store(P.dbFile);
+      try { console.log(await serverKnows({ db })); return 0; } finally { db.close(); }
     }
     case 'claude-ready': return (await import('./lib/claude-ready.mjs')).claudeReady(P, tunables());
     case 'run': {
@@ -132,6 +140,7 @@ function formatStatus(s) {
   const lines = [];
   lines.push(`  paired:      ${s.paired ? `yes, as "${s.name}" (${s.agentId})` : 'no'}`);
   if (s.paired) lines.push(`  server:      ${s.serverUrl}`);
+  if (s.unknown) lines.push('  unknown:     yes (the server does not know this Mac; connect it again)');
   if (s.revoked) lines.push('  revoked:     yes (removed in the web app; pair again)');
   lines.push(`  last poll:   ${s.lastPollAt ? `${s.lastPollAt} (${s.lastPollAgoSec}s ago${s.online ? ', online' : ''})` : 'never'}`);
   lines.push(`  jobs:        ${Object.entries(s.jobs).map(([k, v]) => `${k} ${v}`).join(', ') || 'none'}`);

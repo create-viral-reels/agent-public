@@ -67,6 +67,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         engine.onChange = { [weak self] in AppDelegate.onMain { self?.browser.setupChanged(); self?.applyState() } }
         engine.onRefresh = { [weak self] in AppDelegate.onMain { self?.browser.setupRefreshed(); self?.applyState() } }
         buildStatusItem()
+        engine.makeLink = { [weak self] done in DispatchQueue.main.async { if let b = self?.browser { b.makeLink(done) } else { done(nil) } } }
         engine.refresh { [weak self] in AppDelegate.onMain { self?.firstPage() } }
 
         // `kill <pid>` is a normal quit: the setup state is saved and the installer stops.
@@ -78,14 +79,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
     var sigSource: DispatchSourceSignal?
     var watchdog: MainThreadWatchdog?
 
+    /// The app starts with the panel, and then the server says that it does not know this Mac: the setup has the button for it.
+    /// Only in the first 20 seconds: later the user can be in the middle of something, and the panel shows the button too.
+    private var openedAt: Date?
+    private func openAgain() {
+        guard let t = openedAt, status.main == .connectAgain else { return }
+        openedAt = nil
+        if browser.page == .panel, Date().timeIntervalSince(t) < 20 { browser.showSetup() }
+    }
+
     /// The state of this Mac is known: show the first page.
     private func firstPage() {
 
         // A Mac with a connected agent goes to the panel. A Mac without one starts with the setup.
         let snap = engine.state.snapshot
         log.write("app: agent on this Mac: installed=\(snap.agentInstalled) paired=\(snap.pairing.rawValue) launchAgent=\(snap.launchAgentInstalled) launchd=\(snap.launchd.rawValue)")
-        let wantSetup = !snap.connected || testEnv["CVR_APP_START"] == "setup"
+        let wantSetup = !snap.connected || snap.forgotten || testEnv["CVR_APP_START"] == "setup"
         if wantSetup { browser.showSetup() } else { browser.showPanel() }
+        openedAt = Date()
         browser.show(activate: testEnv["CVR_APP_NO_ACTIVATE"] != "1")
         browser.probeAuth()
         engine.takeLink()
@@ -203,6 +214,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, UNUser
         updateItem?.isHidden = !st.offersUpdate
         claudeItem?.isHidden = !s.view.claudeOut
         loginItem?.state = loginOn ? .on : .off
+        openAgain()
         if changed { browser?.setupChanged() }      // the setup page shows the same state
         writeTestState()
     }

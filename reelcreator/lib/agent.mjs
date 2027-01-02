@@ -62,7 +62,7 @@ export class Agent {
     this.api = new Api({
       serverUrl: settings.server_url, agentId: settings.agent_id, token, priv: identity.priv,
       serverPublicKey: settings.server_public_key, fetchImpl: this.fetchImpl,
-      seen: (jti, exp) => this.db.rememberJti(jti, exp),
+      seen: (jti, exp) => this.db.rememberJti(jti, exp), onKnown: (known) => this.noteKnown(known),
     });
     this.outbox = new Outbox({
       db: this.db, api: this.api, t: this.t,
@@ -172,6 +172,19 @@ export class Agent {
         break;
       default: L.warn('unknown command', { type: String(cmd.type).slice(0, 40) });
     }
+  }
+
+  /** For the Mac app: `unknown_at` (ms) is there while the server does not know this Mac. The pairing stays as it is: the
+   *  database of the server can come back. The user connects this Mac again in the app or with an install line. */
+  noteKnown(known) {
+    if (this.known === known) return;
+    try {
+      if (!known) this.db.setSetting('unknown_at', String(Date.now()));
+      else this.db.deleteSetting('unknown_at');
+      if (!known) L.warn('the server does not know this Mac; it keeps its pairing and asks slowly');
+      else if (this.known === false) L.info('the server knows this Mac again');
+      this.known = known;
+    } catch { /* closed */ }
   }
 
   onRevoked() {

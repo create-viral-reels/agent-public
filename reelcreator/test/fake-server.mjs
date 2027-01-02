@@ -47,6 +47,7 @@ export async function startFakeServer(opts = {}) {
     const h = req.headers;
     const m = /^Bearer (rc_at_\S+)$/.exec(h.authorization || '');
     const a = st.agents.get(h['x-rc-agent']);
+    if (m && !a && !st.oldServer) return [401, 'agent_unknown'];
     if (!m || !a || sha256hex(m[1]) !== a.tokenHash) return [401, 'agent_auth'];
     if (a.revoked) return [403, 'revoked'];
     const ts = +h['x-rc-ts'];
@@ -136,6 +137,7 @@ export async function startFakeServer(opts = {}) {
       const cancel = st.helloCancel; st.helloCancel = [];
       return json(res, 200, envelope(agent.id, 'poll', { cancel, ...(st.serverVersion ? { server: st.serverVersion } : {}) }));
     }
+    if (sub === '/known' && !st.oldServer) return json(res, 200, { ok: true });
     if (sub === '/unpair') { agent.revoked = true; return json(res, 200, { ok: true }); }
     if (sub === '/poll') {
       agent.lastPoll = body;

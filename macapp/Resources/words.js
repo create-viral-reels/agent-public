@@ -23,6 +23,7 @@
       badH: 'The setup stopped', badS: 'What is there already stays on this Mac.',
       diskH: function (n) { return 'This Mac needs ' + n + ' GB more'; }, diskP: function (f, n) { return gb(f) + ' are free. The tools and one reel need about ' + gb(n) + '.'; },
       diskV: function (f, n) { return gb(f) + ' are free. The free voice needs about ' + gb(n) + '.'; }, diskB: 'Show what I can remove', diskS: 'We remove nothing. When there is space, we continue by ourselves.', diskSkip: 'Continue without the free voice',
+      agH: 'Connect this Mac again', agP: 'The server does not know this Mac now, so your reels wait. Your tools, your voice and your Claude sign-in stay here.',
       rmH: 'This Mac was removed', rmP: 'You removed it in Your Macs. Connect it again to make reels here.',
       outH: 'Sign in to Claude again', outP: 'This Mac is not signed in to Claude now. Your reels wait. You need your own Claude account with the Pro or Max plan.',
       k: { claudeSignin: 'The Claude sign-in did not finish. Try again.', claudeLimit: 'Your Claude account is at its limit now. Try again later.', claudeQuiet: 'Claude did not answer. Look at your internet, then try again.' },
@@ -49,6 +50,7 @@
       badH: 'सेटअप रुक गया', badS: 'जो आ गया है वह इस Mac पर रहेगा।', badP: 'यह हिस्सा रुक गया। फिर कोशिश करें।',
       diskH: function (n) { return 'इस Mac पर ' + n + ' GB और जगह चाहिए'; }, diskP: function (f, n) { return gb(f) + ' खाली है। टूल और एक रील के लिए लगभग ' + gb(n) + ' चाहिए।'; },
       diskV: function (f, n) { return gb(f) + ' खाली है। मुफ़्त आवाज़ के लिए लगभग ' + gb(n) + ' चाहिए।'; }, diskB: 'दिखाएँ कि क्या हटा सकते हैं', diskS: 'हम कुछ नहीं हटाते। जगह होते ही हम खुद आगे बढ़ेंगे।', diskSkip: 'मुफ़्त आवाज़ के बिना आगे बढ़ें',
+      agH: 'यह Mac फिर से जोड़ें', agP: 'सर्वर अभी इस Mac को नहीं पहचानता, इसलिए आपकी रील रुकी हैं। आपके टूल, आवाज़ और Claude का साइन इन यहीं रहेंगे।', agD: 'एक क्लिक से यह Mac फिर जुड़ जाएगा। आपके टूल रहेंगे, कुछ भी फिर डाउनलोड नहीं होगा।',
       rmH: 'यह Mac हटाया गया है', rmP: 'आपने इसे “आपके Mac” में हटाया। यहाँ रील बनाने के लिए इसे फिर जोड़ें।',
       outH: 'Claude में फिर साइन इन करें', outP: 'यह Mac अभी Claude में साइन इन नहीं है। आपकी रील रुकी हैं। आपका अपना Claude अकाउंट चाहिए, Pro या Max प्लान के साथ।',
       k: { claudeSignin: 'Claude का साइन इन पूरा नहीं हुआ। फिर कोशिश करें।', claudeLimit: 'आपके Claude अकाउंट की सीमा अभी पूरी हो गई है। बाद में कोशिश करें।', claudeQuiet: 'Claude ने जवाब नहीं दिया। इंटरनेट देखें, फिर कोशिश करें।',
@@ -59,7 +61,7 @@
       head: { ready: ['यह Mac तैयार है', 'यह आपकी रील बनाता है। आप फ़ोन पर वापस जा सकते हैं।'], conn: ['यह Mac जुड़ा है', 'आपकी रील इसी Mac पर बनती हैं।'], off: ['यह Mac ऑफ़लाइन है', 'आपकी रील रुकी हैं। इस Mac का इंटरनेट देखें।'], first: ['इस Mac को तैयार करें', 'आपकी रील आपके अपने Mac पर बनती हैं। ऐप टूल लाता है और Mac को आपके अकाउंट से जोड़ता है।'] },
       badge: { pending: 'शुरू नहीं हुआ', running: 'चल रहा है', done: 'हो गया', failed: 'रुक गया', skipped: 'छोड़ा गया' }, opt: 'ज़रूरी नहीं',
       title: { signin: 'साइन इन करें', connect: 'यह Mac जोड़ें', tools: 'टूल लें', voice: 'मुफ़्त आवाज़ जोड़ें', claude: 'Claude में साइन इन करें', ready: 'तैयार' },
-      detail: { signin: ['अपने Create Viral Reels अकाउंट में साइन इन करें।', 'आप साइन इन हैं।'], connect: ['यह Mac एक कोड दिखाता है। आप उसे पैनल में मंज़ूरी देते हैं।', 'यह Mac जुड़ा है।'], tools: ['यह Mac इन टूल से आपकी रील बनाता है।', 'टूल इस Mac पर हैं।'], voice: ['एक मुफ़्त आवाज़ जो इसी Mac पर चलती है, बिना अकाउंट के।', 'मुफ़्त आवाज़ इस Mac पर है।'], claude: ['Claude आपकी रील लिखता है। आपका अपना Claude अकाउंट चाहिए, Pro या Max प्लान के साथ। साइन इन ब्राउज़र में खुलता है।', 'Claude इस Mac पर जवाब देता है।'], ready: ['', 'यह Mac आपकी रील बनाता है। आप यह विंडो बंद कर सकते हैं।'] },
+      detail: { signin: ['अपने Create Viral Reels अकाउंट में साइन इन करें।', 'आप साइन इन हैं।'], connect: ['एक क्लिक से यह Mac आपके अकाउंट से जुड़ जाता है।', 'यह Mac जुड़ा है।'], tools: ['यह Mac इन टूल से आपकी रील बनाता है।', 'टूल इस Mac पर हैं।'], voice: ['एक मुफ़्त आवाज़ जो इसी Mac पर चलती है, बिना अकाउंट के।', 'मुफ़्त आवाज़ इस Mac पर है।'], claude: ['Claude आपकी रील लिखता है। आपका अपना Claude अकाउंट चाहिए, Pro या Max प्लान के साथ। साइन इन ब्राउज़र में खुलता है।', 'Claude इस Mac पर जवाब देता है।'], ready: ['', 'यह Mac आपकी रील बनाता है। आप यह विंडो बंद कर सकते हैं।'] },
       get: 'डाउनलोड करें', approve: 'पैनल में मंज़ूरी दें', approveP: 'यह Mac जुड़ना चाहता है। देखें कि पैनल में यही कोड है, फिर मंज़ूरी दें।', skip: 'छोड़ें', allDone: 'सब हो गया', next: 'अगला काम: ', busy: 'तब तक आप Mac इस्तेमाल कर सकते हैं।', offline: 'ऑफ़लाइन', works: 'यह Mac अभी काम कर रहा है',
       upH: 'इस Mac के लिए अपडेट है', upP: 'ऐप नए टूल लाएगा। Mac जुड़ा रहेगा। चल रही रील अपडेट के बाद फिर शुरू होगी।', upBad: 'अपडेट पूरा नहीं हुआ। ', upB: 'अभी अपडेट करें', later: 'बाद में'
     }

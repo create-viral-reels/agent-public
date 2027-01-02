@@ -13,7 +13,7 @@ export function status(db, P) {
   const ago = last ? Math.round((Date.now() - last) / 1000) : null;
   return {
     paired: !!s.agent_id, agentId: s.agent_id || null, name: s.name || null, serverUrl: s.server_url || null,
-    pairedAt: s.paired_at || null, revoked: !!s.revoked_at,
+    pairedAt: s.paired_at || null, revoked: !!s.revoked_at, unknown: !!s.unknown_at,
     lastPollAt: last ? new Date(last).toISOString() : null, lastPollAgoSec: ago, online: ago != null && ago < 40,
     jobs: db.jobCounts(),
     activeJobs: db.activeJobs().map((j) => ({ id: j.id, type: j.type, status: j.status, stage: j.stage, pct: j.pct })),
@@ -47,7 +47,7 @@ export async function doctor(db, P, { fetchImpl = fetch } = {}) {
   const s = db.settings();
   const ks = openKeystore();
   const token = await ks.get(ACCOUNTS.token).catch(() => null);
-  add('paired', !!(s.agent_id && token) && !s.revoked_at, s.agent_id ? `${s.name || ''} → ${s.server_url}${s.revoked_at ? ' (revoked)' : ''}` : 'run reelcreator pair --server <url>');
+  add('paired', !!(s.agent_id && token) && !s.revoked_at, s.agent_id ? `${s.name || ''} → ${s.server_url}${s.revoked_at ? ' (revoked)' : s.unknown_at ? ' (the server does not know this Mac: connect it again)' : ''}` : 'run reelcreator pair --server <url>');
   if (s.server_url) {
     try {
       const r = await fetchImpl(new URL('/api/auth/setup', s.server_url), { signal: AbortSignal.timeout(8000) });

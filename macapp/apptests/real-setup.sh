@@ -10,7 +10,15 @@ ok() { printf '  \033[32m✓\033[0m %s\n' "$*"; }
 case "${1:-}" in
   connect)      # the Node of the test is "on this Mac already": no download
     mkdir -p "$ROOT/runtime"; [ -e "$ROOT/runtime/node" ] || ln -s "$(cat "$HOME/test-node")" "$ROOT/runtime/node"
-    exec /bin/bash "$HERE/setup-real.sh" "$@" ;;
+    old="$(cat "$HOME/fake-agent.pid" 2>/dev/null || true)"; rc=0
+    printf '%s%s\n' "$*" "${CVR_LINK_CODE:+ link=yes}" >> "$HOME/real-connect.log"
+    /bin/bash "$HERE/setup-real.sh" "$@" || rc=$?
+    # the stand-in for the LaunchAgent: the agent that ran starts again with the new pairing
+    if [ -n "$old" ]; then
+      kill "$old" 2>/dev/null || true; while kill -0 "$old" 2>/dev/null; do sleep 0.2; done
+      nohup "$ROOT/bin/reelcreator" run >> "$HOME/agent.log" 2>&1 & echo $! > "$HOME/fake-agent.pid"; disown || true
+    fi
+    exit "$rc" ;;
   claude-ready) exec /bin/bash "$HERE/setup-real.sh" "$@" ;;
   install)
     /bin/bash "$HERE/stub-setup.sh" "$@"
