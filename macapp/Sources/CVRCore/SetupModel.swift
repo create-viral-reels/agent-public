@@ -118,7 +118,7 @@ public enum SetupModel {
         var connectDetail = linked ? "Your link connects this Mac. You do not sign in here." : "One click connects this Mac to your account."
         if connectDone { connectDetail = "This Mac is connected" + (s.agentName.map { " as “\($0)”." } ?? ".") }
         else if !auth { connectDetail = "First sign in." }
-        else if s.forgotten, !linked { connectDetail = "One click connects this Mac again. Your tools stay, and nothing downloads again." }
+        else if s.forgotten, !linked { connectDetail = "One click connects this Mac again. Your tools and your voice stay. The app can get its new files first, about 190 MB." }
         let connect = view(.connect, connectDone ? .done : .pending, detail: connectDetail,
                            size: s.forgotten ? nil : "About \(InstallSizes.text(InstallSizes.connectDownload)) to download",
                            enabled: !busy && auth)
